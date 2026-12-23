@@ -28,6 +28,7 @@ import version
 
 API = "https://api.github.com/repos/%s/releases/latest"
 UA = {"User-Agent": "DeskCat-Updater", "Accept": "application/vnd.github+json"}
+HAD_CONFIG = False                # main() 會設：這次啟動前就有設定檔了（不是全新安裝）
 AUTO_EVERY = 20 * 3600            # 自動檢查：最多 20 小時一次
 SKIP_DIRS = {"DeskCat_設定", ".git", "build", "dist", "__pycache__", ".github"}
 
@@ -80,6 +81,11 @@ def download(url, dest, progress, size_hint=None):
             got += len(chunk)
             progress(got, total)
     return got
+
+
+def notes_items(text):
+    import notice_board
+    return notice_board.parse_notes(text)
 
 
 def cleanup():
@@ -137,6 +143,65 @@ class Updater:
         except Exception:
             pass
         QTimer.singleShot(25000, self.auto_check)
+        self.board = None
+        QTimer.singleShot(2500, self.after_update)
+
+    # ---------------------------------------------------------------- 更新完：更新公告布告欄
+    def after_update(self):
+        """這一版第一次開啟：如果是從舊版更新上來的，跳出更新公告"""
+        cfg = self.app.cfg
+        last = cfg.get("last_version")
+        cfg["last_version"] = version.VERSION
+        try:
+            self.app.save()
+        except Exception:
+            pass
+        if last == version.VERSION or (last is None and not HAD_CONFIG):
+            return                                   # 同一版／全新安裝：不用公告
+        if last and parse_ver(last) > parse_ver(version.VERSION):
+            return                                   # 換回舊版：不用公告
+        mine = (version.VERSION, list(getattr(version, "NOTES", []) or []))
+
+        def show(sections):
+            self.show_board(sections, from_ver=last)
+        if not last:
+            show([mine])
+            return
+
+        def work(job):                               # 跳過好幾版：去 GitHub 拿中間那幾版的內容
+            req = urllib.request.Request(("https://api.github.com/repos/%s/releases?per_page=30") % version.REPO,
+                                         headers=UA)
+            with urllib.request.urlopen(req, timeout=6) as r:
+                return json.loads(r.read().decode("utf-8"))
+
+        def done(rels, err):
+            secs = [mine]
+            if not err and isinstance(rels, list):
+                for rel in rels:
+                    tag = rel.get("tag_name", "")
+                    if parse_ver(last) < parse_ver(tag) < parse_ver(version.VERSION) and not rel.get("draft"):
+                        secs.append((tag.lstrip("vV"), notes_items(rel.get("body"))))
+                secs = [secs[0]] + sorted(secs[1:], key=lambda s: parse_ver(s[0]), reverse=True)
+            show(secs)
+        self._board_job = _Job(work, done)
+
+    def show_board(self, sections=None, from_ver=None):
+        """打開更新公告布告欄（沒給內容就是這一版的 NOTES）"""
+        import notice_board
+        if sections is None:
+            sections = [(version.VERSION, list(getattr(version, "NOTES", []) or []))]
+        sections = [("v" + t.lstrip("vV"), items) for t, items in sections]
+        look = self.app.cats[0].look if getattr(self.app, "cats", None) else None
+        try:
+            if self.board is not None:
+                self.board.close()
+        except RuntimeError:
+            pass
+        self.board = notice_board.NoticeBoard(sections, "v" + version.VERSION, look,
+                                              ("v" + from_ver.lstrip("vV")) if from_ver else None)
+        self.board.show()
+        self.board.raise_()
+        self.board.activateWindow()
 
     # ---------------------------------------------------------------- 選單文字
     def menu_label(self):

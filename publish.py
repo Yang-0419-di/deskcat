@@ -19,7 +19,7 @@ os.chdir(HERE)
 sys.path.insert(0, HERE)
 import version  # noqa: E402
 
-TAG = "v" + version.VERSION
+TAG = "v" + version.VERSION          # 會在 decide_version() 裡視情況自動往上加
 URL = "https://github.com/%s.git" % version.REPO
 EXE = os.path.join("dist", version.EXE_ASSET)
 
@@ -92,8 +92,79 @@ def check_size():
     fail("\n".join(lines))
 
 
+def ver_tuple(s):
+    out = []
+    for part in (s or "").strip().lstrip("vV").split("."):
+        num = "".join(ch for ch in part if ch.isdigit())
+        out.append(int(num) if num else 0)
+    return tuple((out + [0, 0, 0])[:3])
+
+
+def published_versions():
+    """GitHub 上已經發佈的版本（tuple 的清單）"""
+    txt = out(["gh", "release", "list", "--repo", version.REPO, "--limit", "100",
+               "--json", "tagName", "--jq", ".[].tagName"])
+    return [ver_tuple(t) for t in txt.splitlines() if t.strip()]
+
+
+def decide_version():
+    """version.py 的版本號已經發佈過（或比 GitHub 上最新的還舊）→ 自動改成最新那版 +1，寫回 version.py"""
+    global TAG
+    pubs = published_versions()
+    mine = ver_tuple(version.VERSION)
+    if not pubs or mine > max(pubs):
+        return
+    top = max(pubs)
+    new = "%d.%d.%d" % (top[0], top[1], top[2] + 1)
+    why = "已經發佈過了" if mine in pubs else "比 GitHub 上最新的 v%d.%d.%d 舊" % top
+    say("v%s %s，這次自動改成 v%s" % (version.VERSION, why, new))
+    path = os.path.join(HERE, "version.py")
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    import re
+    text, n = re.subn(r'^VERSION\s*=\s*"[^"]*"', 'VERSION = "%s"' % new, text, count=1, flags=re.M)
+    if not n:
+        fail("version.py 裡找不到 VERSION = \"...\" 這一行，沒辦法自動改版本號")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+    version.VERSION = new
+    TAG = "v" + new
+
+
+STAMP = os.path.join("dist", "DeskCat.version")     # 記錄 dist\DeskCat.exe 是用哪個版本號打包的
+
+
+def built_version():
+    try:
+        with open(STAMP, encoding="utf-8") as f:
+            return f.read().strip()
+    except OSError:
+        return None
+
+
+def build_exe():
+    """打包 dist\\DeskCat.exe（跟 build_exe.bat 一樣的做法，只是不用按任意鍵）"""
+    say("打包 " + TAG + " 的 DeskCat.exe（大約 1～3 分鐘）…")
+    py = sys.executable
+    run([py, "-m", "pip", "install", "-q", "-r", "requirements.txt", "pyinstaller"], check=False)
+    subprocess.run(["taskkill", "/f", "/im", version.EXE_ASSET], capture_output=True)    # dist 裡的貓咪在跑會鎖住檔案
+    if os.path.exists(EXE):
+        try:
+            os.remove(EXE)
+        except OSError:
+            fail("dist\\DeskCat.exe 被鎖住，沒辦法重新打包。\n請把桌面上的貓咪關掉（右下角圖示 → 結束），"
+                 "確認沒有用檔案總管開著它，再執行一次 publish.bat")
+    r = run([py, "-m", "PyInstaller", "--noconfirm", "--noconsole", "--onefile", "--name", "DeskCat", "main.py"],
+            check=False)
+    if r.returncode != 0 or not os.path.exists(EXE):
+        fail("打包失敗，請看上面的訊息（或先執行 build_exe.bat 看看）")
+    with open(STAMP, "w", encoding="utf-8") as f:
+        f.write(version.VERSION)
+    say("打包完成。")
+
+
 def main():
-    say("桌面貓咪：發佈 " + TAG + " 到 github.com/" + version.REPO)
+    say("桌面貓咪：發佈到 github.com/" + version.REPO)
     say("")
     # 1. 工具
     if not shutil.which("git"):
@@ -109,22 +180,16 @@ def main():
         run(["gh", "auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--web"])
     run(["gh", "auth", "setup-git"], check=False, capture=True)
 
-    # 2. exe
-    if not os.path.exists(EXE) or os.path.getmtime(EXE) < newest_source_time():
-        why = "還沒打包" if not os.path.exists(EXE) else "比程式碼舊（程式改過但還沒重新打包）"
-        say("dist\\DeskCat.exe " + why + "。")
-        if input("要現在打包嗎？（Y/n）").strip().lower() in ("", "y", "yes"):
-            run(["cmd", "/c", "build_exe.bat"], check=False)
-        if not os.path.exists(EXE) or os.path.getmtime(EXE) < newest_source_time():
-            fail("dist\\DeskCat.exe 還沒準備好，請先執行 build_exe.bat 再發佈")
+    # 2. 版本號：GitHub 上已經有這一版（或更新的）就自動往上加一
+    decide_version()
+    say("這次要發佈的版本：" + TAG)
 
-    # 3. 版本號
-    if run(["gh", "release", "view", TAG, "--repo", version.REPO], check=False, capture=True).returncode == 0:
-        fail(TAG + " 已經發佈過了。\n請把 version.py 裡的 VERSION 加一（例如 1.0.0 → 1.0.1）再發佈")
-    notes = "RELEASE_NOTES.md"
-    if not os.path.exists(notes):
-        with open(notes, "w", encoding="utf-8") as f:
-            f.write("- 更新 " + TAG + "\n")
+    # 3. 打包 exe（exe 裡面的版本號一定要跟要發佈的一樣，所以程式或版本號有變就重新打包）
+    if not os.path.exists(EXE) or os.path.getmtime(EXE) < newest_source_time() or built_version() != version.VERSION:
+        build_exe()
+    notes = "RELEASE_NOTES.md"                                        # 這一版的說明：從 version.py 的 NOTES 產生
+    with open(notes, "w", encoding="utf-8") as f:
+        f.write("".join("- " + n + "\n" for n in (getattr(version, "NOTES", None) or ["更新 " + TAG])))
 
     # 4. 推程式碼
     if not os.path.isdir(".git"):

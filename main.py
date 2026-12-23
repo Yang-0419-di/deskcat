@@ -5985,6 +5985,7 @@ class DeskCatApp:
                          lambda: up.check(manual=True))
             self.toggle(um, "🕒 每天自動檢查有沒有新版", self.cfg.get("auto_update", True),
                         lambda on: self.set_cfg("auto_update", on))
+            um.addAction("📋 這一版更新了什麼", lambda: up.show_board())
             ver = um.addAction(f"目前版本：v{VERSION}")
             ver.setEnabled(False)
         m.addSeparator()
@@ -6153,6 +6154,11 @@ def main():
     except Exception as e:
         print("關閉舊程式失敗：", e)
     migrate_legacy_config()
+    try:
+        import updater
+        updater.HAD_CONFIG = os.path.exists(config_path())      # 不是全新安裝：更新完要跳更新公告
+    except Exception:
+        pass
     app = DeskCatApp(qapp)
     qapp.aboutToQuit.connect(app.save)
     app.instance_server = single_instance.listen(app.quit)

@@ -30,6 +30,7 @@
 **更新（每台電腦）：** 右鍵貓咪 →「🔄 檢查更新」→「🔍 現在檢查更新」。有新版會列出這一版改了什麼，按「更新」就會下載、換掉舊程式、自動重新開啟。
 
 - `DeskCat_設定` 資料夾完全不會動，貓咪、玩具、位置和設定都保留。
+- **更新公告布告欄：** 更新完、新版第一次開啟時，會跳出一塊軟木塞布告欄（你的貓咪坐在上面），便條紙上列出這次更新了什麼；一次跳過好幾版的話，會一版一版列出來（要連得到 GitHub，連不到就只列最新這一版）。按「知道了♪」、右上角 ×、Esc 關掉，按住可以拖著走。想再看一次：右鍵貓咪 →「🔄 檢查更新」→「📋 這一版更新了什麼」。全新安裝第一次開啟不會跳。
 - 預設每天自動檢查一次；有新版時右下角會跳通知，選單也會變成「🔄 更新到 vX.X.X（有新版！）」。不想自動檢查的話，在同一個選單取消勾選「🕒 每天自動檢查有沒有新版」。
 - 選單裡、系統匣圖示的提示文字都看得到目前的版本號。
 - 用 `run_cat.bat`（Python）執行的電腦也能更新：會下載新版的程式碼覆蓋，再重新開啟。
@@ -39,8 +40,10 @@
 **發佈新版（你的電腦）：**
 
 1. 把新版壓縮檔解壓縮到**同一個資料夾**覆蓋（例如一直用 `D:\DeskCat\deskcat`）。
-2. 執行 `build_exe.bat` 打包出 `dist\DeskCat.exe`。
-3. 執行 `publish.bat`：會把程式碼推上 GitHub，並建立這一版的 Release（版本號看 `version.py`，附上 DeskCat.exe，更新內容用 `RELEASE_NOTES.md`）。
+2. 執行 `publish.bat`，其他都自動：
+   - **版本號：** 看 `version.py` 的 `VERSION`；如果 GitHub 上已經有這一版（或更新的），會自動改成「GitHub 上最新那版 +1」並寫回 `version.py`。
+   - **打包：** 程式改過、版本號變了，或 `dist\DeskCat.exe` 還沒打包，就自動重新打包（不用再先跑 `build_exe.bat`；打包前會先關掉正在跑的 DeskCat.exe）。
+   - **發佈：** 把程式碼推上 GitHub，建立這一版的 Release，附上 DeskCat.exe；更新內容用 `version.py` 的 `NOTES`（會自動產生 `RELEASE_NOTES.md`）。
 
 第一次執行 `publish.bat` 前要先裝兩個工具（在命令提示字元輸入，裝完重開視窗）：
 
@@ -51,9 +54,7 @@ winget install --id GitHub.cli -e
 
 第一次發佈時會要你登入 GitHub：照畫面選 GitHub.com → HTTPS → Y → Login with a web browser，在瀏覽器輸入畫面上的代碼。之後就不用再登入。
 
-- 版本號已經發佈過的話，`publish.bat` 會擋下來提醒你（每次我給的新版都會把版本號加一）。
-- `dist\DeskCat.exe` 比程式碼舊（忘了重新打包）時，會問你要不要先打包。
-- `DeskCat_設定`、`dist`、`build` 不會傳上 GitHub（見 `.gitignore`）。
+- `DeskCat_設定`、`dist`、`build`、壓縮檔、exe，還有建在這個資料夾裡的 Python 環境（`Lib`、`Scripts`…）都不會傳上 GitHub（見 `.gitignore`）；推之前會檢查，混了別的大檔案會停下來列給你看。
 
 ## 怎麼跟貓咪玩
 
@@ -322,7 +323,8 @@ winget install --id GitHub.cli -e
 | `version.py` | 版本號、GitHub 倉庫名稱 |
 | `updater.py` | 線上更新：檢查 GitHub 最新版、下載、換檔、重新開啟 |
 | `publish.py`、`publish.bat` | 發佈新版：推上 GitHub 並建立 Release |
-| `RELEASE_NOTES.md` | 這一版的更新內容（發佈時會顯示在 GitHub 和更新視窗） |
+| `RELEASE_NOTES.md` | 這一版的更新內容（發佈時從 `version.py` 的 NOTES 自動產生） |
+| `notice_board.py` | 更新公告布告欄 |
 | `costume_sprite.py` | 造型衣的畫法：站著／走路用整張圖、其他動作套上帽子和衣服、攤在地上的樣子 |
 | `costume_art.py` | 造型衣的圖（自動產生，不要手動改） |
 
