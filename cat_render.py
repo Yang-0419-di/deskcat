@@ -37,16 +37,18 @@ BREEDS = {
                        ear="small", leg_len=13, leg_w=9.5, tail_w=13, fluffy=True, fluff=2,
                        preset=dict(pattern="tabby", main_color="#ecd3b0", pattern_color="#d6ac7c",
                                    eye_color="#e08a2e")),
-    "ragdoll":   dict(name="布偶貓", body_rx=30, body_ry=17, head_r=16.5,
-                      ear="point", leg_len=15, leg_w=9, tail_w=14, fluffy=True, fluff=2,
-                      preset=dict(pattern="point", main_color="#f1e6d6", pattern_color="#5b4339",
-                                  eye_color="#6fb3e8")),
+    # 布偶貓（照參考圖）：奶油白的長毛、灰褐色的倒 V 臉罩（額頭中間一道白）、背上淡淡的鞍形斑、
+    # 灰褐色的蓬蓬大尾巴、白手套白襪子、又大又圓的藍眼睛、粗粗的深色輪廓
+    "ragdoll":   dict(name="布偶貓", body_rx=30, body_ry=18, head_r=18.5,
+                      ear="point", leg_len=14.5, leg_w=10.5, tail_w=16, fluffy=True, fluff=2, rag=True, sprite="ragdoll",
+                      preset=dict(pattern="point", main_color="#f9f4ea", pattern_color="#8e7f74",
+                                  eye_color="#4aa6ec")),
     "mainecoon": dict(name="緬因貓", body_rx=32, body_ry=17, head_r=17,
                       ear="lynx", leg_len=19, leg_w=9, tail_w=15, fluffy=True, fluff=2, mane=True,
-                      face="coon", white_ruff=True, shaggy=True, soft_outline=True, coon_style="ref",
-                      ref_palette=dict(cream="#f6e6c4", accent="#efbd78", inner="#f2a9a6", tip=0.14, patch=2.4),
-                      preset=dict(pattern="tabby", main_color="#d99c55", pattern_color="#6b3a1a",
-                                  eye_color="#b8c46a")),
+                      face="coon", white_ruff=True, shaggy=True, soft_outline=True, coon_style="ref", sprite="mainecoon", vector_as="longhair",
+                      ref_palette=dict(cream="#fbf9ef", accent="#d9d4cc", inner="#f2a9a6", tip=0.14, patch=2.4),
+                      preset=dict(pattern="tabby", main_color="#b4aea7", pattern_color="#5e5955",
+                                  eye_color="#d1a34a")),
     # 塞爾凱克捲毛貓：全身一圈一圈的捲毛（邊緣波浪狀、身上有捲捲的漩渦），胸前一塊奶油色的捲毛圍兜
     "selkirk": dict(name="塞爾凱克捲毛貓", body_rx=28, body_ry=17, head_r=16, face="round",
                     ear="big", leg_len=15, leg_w=8.5, tail_w=12, fluffy=True, curly=True,
@@ -62,6 +64,9 @@ BREEDS = {
                        preset=dict(pattern="leopard", main_color="#c99a5b", pattern_color="#3a2a1c",
                                    eye_color="#c9a24a")),
 }
+
+FIXED_LOOK = {"ragdoll": dict(BREEDS["ragdoll"]["preset"]),
+              "mainecoon": dict(BREEDS["mainecoon"]["preset"], mane_color="", accent_color="")}   # 外觀固定（照參考圖）的品種
 
 PATTERNS = {
     "solid":   "純色",
@@ -123,6 +128,15 @@ class CatLook:
     accent_color: str = ""           # 其他雜色：身上淡淡的色塊、胸前的 V（緬因貓用；空白 = 品種預設）
     size: float = 1.0
     seed: int = field(default_factory=lambda: random.randint(1, 10_000_000))
+
+    def __setattr__(self, k, v):
+        object.__setattr__(self, k, v)
+        # 用使用者的參考圖畫的品種（breed_sprite.py）：花色、顏色固定成參考圖的樣子
+        if k in ("breed", "pattern", "main_color", "pattern_color", "eye_color", "mane_color", "accent_color") and \
+                getattr(self, "breed", None) in FIXED_LOOK:
+            for kk, vv in FIXED_LOOK[self.breed].items():
+                if getattr(self, kk, None) != vv:
+                    object.__setattr__(self, kk, vv)
 
     # ---- 衍生值
     def b(self):
@@ -215,6 +229,14 @@ def spiky(cx, cy, rx, ry, n=16, depth=0.2, phase=0.0, curl=0.25):
 def toon_coon(b):
     """緬因貓用卡通畫法（粗輪廓、卡通五官）：toon = 尖尖的毛；ref = 照參考圖畫的"""
     return b.get("coon_style") in ("toon", "ref")
+
+
+def rag_doll(b):
+    """照參考圖畫的布偶貓"""
+    return bool(b.get("rag"))
+
+
+RAG_LINE = QColor("#2b2320")
 
 
 def ref_coon(b):
@@ -338,6 +360,8 @@ def body_shape(b, cx, cy, rx, ry, bumps=18):
         return curly_shape(cx, cy, rx, ry)
     if ref_coon(b):                           # 肚子下緣往下垂的長毛，背上平滑
         return shag(cx, cy, rx, ry, 30, 150, 8, 0.32, 0.9)
+    if rag_doll(b):                           # 布偶貓：身體是乾淨的封閉路徑（毛的鋸齒只在胸前、耳側、尾巴尖）
+        return ellipse(cx, cy, rx, ry)
     if toon_coon(b):
         return spiky(cx, cy, rx * 1.02, ry * 1.04, bumps + 2, 0.13, 0.4)
     if f >= 2:
@@ -378,6 +402,8 @@ def tail_shape(b, c, w):
         return stroke(c, w)
     if ref_coon(b):
         return ref_tail(c, w)
+    if rag_doll(b):                           # 布偶貓：蓬蓬的大羽毛尾巴，毛一撮一撮往尾巴尖倒
+        return _plume_tail(c, w)
     if toon_coon(b):
         return _spiky_tail(c, w)
     n = 34
@@ -456,6 +482,56 @@ def ref_tail(c, w):
         ang = math.degrees(math.atan2(ty * 0.92 + ny * 0.3, tx * 0.92 + nx * 0.3))
         body = body.united(flame(base.x(), base.y(), w * 0.85, w * 0.5, ang))
     return body
+
+
+def _rag_cheek(x, y, r, sd):
+    """布偶貓耳側（臉頰兩邊）的一撮蓬毛：三個尖尖往外、往下翹的毛"""
+    path = QPainterPath()
+    path.moveTo(x - sd * r * 0.25, y - r * 0.5)
+    pts = [(0.28, -0.3), (0.1, -0.12), (0.34, 0.05), (0.12, 0.2), (0.3, 0.38), (0.02, 0.5)]
+    for k, (dx, dy) in enumerate(pts):
+        path.lineTo(x + sd * r * dx, y + r * dy)
+    path.lineTo(x - sd * r * 0.3, y + r * 0.45)
+    path.closeSubpath()
+    return path
+
+
+def _plume_tail(c, w):
+    """布偶貓的尾巴：粗粗蓬蓬、兩邊是乾淨的弧線，只有尾巴尖有幾撮毛"""
+    n = 24
+    left, right = [], []
+    for i in range(n + 1):
+        u = i / n
+        pt = c.pointAtPercent(u)
+        a = math.radians(c.angleAtPercent(u))
+        nx, ny = math.sin(a), math.cos(a)
+        half = w * (0.36 + 0.44 * math.sin(math.pi * min(1.0, 0.12 + u * 0.8)))
+        left.append(QPointF(pt.x() + nx * half, pt.y() + ny * half))
+        right.append(QPointF(pt.x() - nx * half, pt.y() - ny * half))
+    tip = c.pointAtPercent(1.0)
+    a = math.radians(c.angleAtPercent(1.0))
+    tx, ty = math.cos(a), -math.sin(a)
+    nx, ny = math.sin(a), math.cos(a)
+    path = QPainterPath()
+    path.moveTo(left[0])
+    for q in left[1:]:
+        path.lineTo(q)
+    # 尾巴尖：三小撮圓圓的毛
+    prev = left[-1]
+    for v, ln in ((0.3, 0.32), (0.0, 0.48), (-0.3, 0.32)):
+        tip_pt = QPointF(tip.x() + nx * w * v + tx * w * ln, tip.y() + ny * w * v + ty * w * ln)
+        valley = QPointF(tip.x() + nx * w * (v - 0.16) + tx * w * 0.12, tip.y() + ny * w * (v - 0.16) + ty * w * 0.12)
+        path.quadTo(QPointF((prev.x() + tip_pt.x()) / 2 + tx * w * 0.12, (prev.y() + tip_pt.y()) / 2 + ty * w * 0.12),
+                    tip_pt)
+        path.lineTo(valley)
+        prev = valley
+    path.quadTo(QPointF((prev.x() + right[-1].x()) / 2 + tx * w * 0.1, (prev.y() + right[-1].y()) / 2 + ty * w * 0.1),
+                right[-1])
+    for q in reversed(right[:-1]):
+        path.lineTo(q)
+    path.closeSubpath()
+    p0 = c.pointAtPercent(0)
+    return path.united(ellipse(p0.x(), p0.y(), w * 0.4, w * 0.4))
 
 
 def _spiky_tail(c, w, ref=False):
@@ -658,6 +734,14 @@ def _ears(b, rig, hx, hy, r):
 
 
 def _head(b, rig, hx, hy, r):
+    n0 = len(rig.near)
+    try:
+        _head_parts(b, rig, hx, hy, r)
+    finally:
+        rig.head_parts = rig.near[n0:]        # 這顆頭的形狀（布偶貓站起來時換成參考圖的頭，要先拿掉）
+
+
+def _head_parts(b, rig, hx, hy, r):
     rig.head = (hx, hy, r)
     f = fluff_of(b)
     if f >= 2:                                # 臉旁一圈蓬蓬的毛（像獅子一樣框住臉）
@@ -669,12 +753,18 @@ def _head(b, rig, hx, hy, r):
         elif toon_coon(b):                    # 卡通緬因貓：臉旁一圈尖尖的毛（像獅子）
             mane = (hx, hy + r * 0.25, r * 1.42, r * 1.12)
             rig.near.append(spiky(*mane, 13, 0.34, math.pi * 0.08, 0.45))
+        elif rag_doll(b):                     # 布偶貓：只有耳朵下面、臉頰兩側翹出去幾撮毛
+            mane = (hx, hy + r * 0.24, r * 1.2, r * 0.92)
+            for sd in (-1, 1):
+                rig.near.append(_rag_cheek(hx + sd * r * 0.98, hy + r * 0.12, r, sd))
         else:
             rig.near.append(fluffy(*mane, 22, 0.08))
         rig.ruffs.append(mane)
     if b.get("curly"):                        # 捲毛貓：頭頂圓圓的，兩頰一圈捲捲的毛
         rig.near.append(ellipse(hx, hy + r * 0.02, r * 1.06, r * 0.96))
         rig.near.append(curly_shape(hx, hy + r * 0.3, r * 1.16, r * 0.72, size=5.2, amp=0.1))
+    elif rag_doll(b):                         # 布偶貓：頭是乾淨的圓（耳側的蓬毛另外加）
+        rig.near.append(ellipse(hx, hy + 1, r * 1.1, r * 0.98))
     elif f:
         rig.near.append(fluffy(hx, hy + 1, r * 1.12, r * 0.98, 16, 0.06))
     elif b.get("face") in ("flat", "round"):
@@ -692,8 +782,10 @@ def rig_stand(look, t, phase=0.0, amp=0.0, lift=0.0, leg_angles=None, stretch=0.
     bob = -abs(math.sin(phase)) * 1.4 if amp else 0.0
     cx = 68
     hip_y = GROUND_Y - L - lift
-    cy = hip_y - ry * 0.35 + bob
+    cy = hip_y - ry * (0.62 if rag_doll(b) else 0.35) + bob      # 布偶貓：身體高一點，看得到短短胖胖的腳
     hx, hy = cx + rx * 0.82 + head_dx, cy - ry * 0.75 - r * 0.35 + bob * 0.4 + head_dy
+    if rag_doll(b):                           # 布偶貓：頭抬高一點（參考圖）
+        hy -= 3
 
     # 腳：近側前、遠側前、近側後、遠側後
     if leg_angles is None:
@@ -714,7 +806,8 @@ def rig_stand(look, t, phase=0.0, amp=0.0, lift=0.0, leg_angles=None, stretch=0.
             rig.bib_path = shag(ruff[0], ruff[1], ruff[2] * 1.05, ruff[3], 15, 165, 7, 0.75, 0.85, 1)
             rig.near.append(rig.bib_path)
         else:
-            rig.near.append(spiky(*ruff, 12, 0.26, 0.0, 0.2) if toon_coon(b) else fluffy(*ruff, 14, 0.11))
+            rig.near.append(spiky(*ruff, 12 if toon_coon(b) else 10, 0.26 if toon_coon(b) else 0.15, 0.0, 0.2)
+                            if toon_coon(b) or rag_doll(b) else fluffy(*ruff, 14, 0.11))
         rig.ruffs.append(ruff)
     elif b.get("curly"):                      # 捲毛貓：胸前奶油色的捲毛圍兜
         ruff = (hx - r * 0.3, hy + r * 1.0, r * 0.8, r * 0.72)
@@ -732,11 +825,15 @@ def rig_stand(look, t, phase=0.0, amp=0.0, lift=0.0, leg_angles=None, stretch=0.
         c = tail_path((sx, sy), (sx - 13, sy - 2), (sx - 26, sy - 38), (sx + 2 + sway, sy - 50))
     elif b.get("redpanda"):                   # 小貓熊：長長的尾巴往後拖，尾巴尖微微往上
         c = tail_path((sx + 2, sy), (sx - 9, sy + 1.5), (sx - 19, sy + 1.5), (sx - 28, sy + sway * 0.25))
+    elif rag_doll(b):                         # 布偶貓：粗粗的尾巴往後、往上捲，尾巴尖往前彎
+        c = tail_path((sx + 2, sy + 2), (sx - 14, sy), (sx - 24, sy - 22), (sx - 14 + sway, sy - 34))
     rig.tail = (c, b["tail_w"])
     rig.near.append(tail_shape(b, c, b["tail_w"]))
 
     _head(b, rig, hx, hy, r)
     rig.shadow = (cx, rx + 6)
+    if b.get("sprite"):                       # 用參考圖畫的品種：站著／走路用零件圖（breed_sprite.py），這裡記下怎麼擺
+        rig.rag = dict(breed=b["sprite"], dy=bob - lift, angles=tuple(leg_angles), sway=sway)
     return rig
 
 
@@ -803,7 +900,8 @@ def rig_sit(look, t, groom=False, head_dx=0.0, head_dy=0.0):
             rig.bib_path = shag(ruff[0], ruff[1], ruff[2] * 1.05, ruff[3], 15, 165, 7, 0.75, 0.85, 1)
             rig.near.append(rig.bib_path)
         else:
-            rig.near.append(spiky(*ruff, 12, 0.26, 0.0, 0.2) if toon_coon(b) else fluffy(*ruff, 14, 0.11))
+            rig.near.append(spiky(*ruff, 12 if toon_coon(b) else 10, 0.26 if toon_coon(b) else 0.15, 0.0, 0.2)
+                            if toon_coon(b) or rag_doll(b) else fluffy(*ruff, 14, 0.11))
         rig.ruffs.append(ruff)
     elif b.get("curly"):                      # 捲毛貓：胸前奶油色的捲毛圍兜（坐著時大大一塊）
         ruff = (hx - r * 0.05, hy + r * 1.08, r * 0.9, r * 0.78)
@@ -1100,6 +1198,7 @@ def rig_belly_up(look, t):
     rig.ears_flat = [list(e) for e in rig.ears]
     for i in range(n_ears, len(rig.ears)):
         rig.ears[i] = [(tr.map(QPointF(x, y)).x(), tr.map(QPointF(x, y)).y()) for x, y in rig.ears[i]]
+    rig.head_parts = rig.near[n_near:]         # 轉過的頭（用參考圖畫的品種要換掉）
     rig.head_rot = (hx, hy, ang)
     rig.look = (0.0, 0.0)
     rig.shadow = (cx + 6, rx + 22)
@@ -1181,6 +1280,9 @@ def rig_boxhead(look, t, cx, rim_y, sink=0.0, paw=None, clip=None):
         rig.beans = (px, py, ang, w)
     rig.shadow = (cx, 0.0)
     rig.head_clip = clip
+    if b.get("sprite"):                        # 用參考圖畫的品種：用紙箱探頭那張的頭和前腳
+        rig.rag = dict(breed=b["sprite"], pose="boxhead", cx=cx, rim_y=rim_y - 0.6 * math.sin(t * 1.6) * (1 - sink), sink=sink,
+                       depth=box_hide_depth(look), t=t)
     return rig
 
 
@@ -1408,8 +1510,33 @@ def rig_standup(look, t, amount=1.0, slim=0.72, arm=0.62, face_up=0.0, step=None
     return rig
 
 
+RAG_POSES = ("sit", "groom", "yawn", "lick", "sleep", "stretch", "crouch")
+
+
 def build_rig(look, pose, t, phase=0.0, look_vec=(0.0, 0.0), eyes=None, mouth="normal", swing=0.0,
               amount=1.0, extra=None):
+    rig = _build_rig(look, pose, t, phase, look_vec, eyes, mouth, swing, amount, extra)
+    sb = look.b().get("sprite")
+    if sb:                                     # 用參考圖畫的品種：這些動作用零件組出來（breed_sprite.py）
+        ex = extra or {}
+        if pose in RAG_POSES:
+            rig.rag = dict(breed=sb, pose=pose, t=t, amount=amount)
+        elif pose == "type":
+            rig.rag = dict(breed=sb, pose="type", t=t)
+        elif pose in ("standup", "belly_up"):
+            if pose == "belly_up":             # 仰躺：跟站起來一樣，向量的身體四肢＋參考圖的頭（轉 90 度躺著）
+                rig.rag = dict(breed=sb, pose="belly_side", t=t)
+            else:
+                rig.rag = dict(breed=sb, pose="standup_side" if ex.get("side") else "standup", t=t, amount=amount,
+                               face_up=ex.get("face_up", 0.0))
+            hp = getattr(rig, "head_parts", [])     # 向量的頭不畫（換成參考圖的頭）
+            rig.near = [q for q in rig.near if not any(q is h for h in hp)]
+            rig.ears, rig.tufts = [], []
+    return rig
+
+
+def _build_rig(look, pose, t, phase=0.0, look_vec=(0.0, 0.0), eyes=None, mouth="normal", swing=0.0,
+               amount=1.0, extra=None):
     if pose == "standup":
         ex = extra or {}
         fn = rig_standup_side if ex.get("side") else rig_standup
@@ -2359,6 +2486,106 @@ def _paint_curls(p, look, rig):
             p.drawArc(QRectF(pt.x() - rr, pt.y() - rr, rr * 2, rr * 2), 30 * 16, 240 * 16)
 
 
+RAG_SADDLE_K = 0.45      # 背上斑塊：主色和花紋色混合的比例（淺奶茶色）
+RAG_MID_K = 0.62         # 尾巴中段：淺灰棕
+
+
+def _rag_mix(a, b2, k):
+    return QColor(int(a.red() * (1 - k) + b2.red() * k), int(a.green() * (1 - k) + b2.green() * k),
+                  int(a.blue() * (1 - k) + b2.blue() * k))
+
+
+def _rag_band(c, tw, u0, u1, zig=True):
+    """尾巴上 u0~尾巴尖 這一段的色塊（比尾巴寬，會被尾巴的形狀裁切）；開頭那一邊是一撮撮的鋸齒。
+    用描邊產生寬帶再合併，尾巴彎得很厲害時也不會自己打結"""
+    st = QPainterPathStroker()
+    st.setWidth(tw * 1.9)
+    st.setCapStyle(Qt.FlatCap)
+    st.setJoinStyle(Qt.RoundJoin)
+    path = st.createStroke(sub_path(c, u0, 1.0, 24))
+    tip = c.pointAtPercent(1.0)
+    path = path.united(ellipse(tip.x(), tip.y(), tw * 1.2, tw * 1.2))
+    if zig:                                     # 交界：往尾巴根那邊伸出去的幾撮毛
+        pt = c.pointAtPercent(u0)
+        a = math.radians(c.angleAtPercent(u0))
+        nx, ny = math.sin(a), math.cos(a)
+        tx, ty = math.cos(a), -math.sin(a)
+        for v in (-0.62, -0.12, 0.38):
+            base1 = QPointF(pt.x() + nx * tw * (v - 0.22), pt.y() + ny * tw * (v - 0.22))
+            base2 = QPointF(pt.x() + nx * tw * (v + 0.22), pt.y() + ny * tw * (v + 0.22))
+            tipp = QPointF(pt.x() + nx * tw * (v + 0.05) - tx * tw * 0.32, pt.y() + ny * tw * (v + 0.05) - ty * tw * 0.32)
+            tooth = QPainterPath()
+            tooth.moveTo(base1)
+            tooth.lineTo(tipp)
+            tooth.lineTo(base2)
+            tooth.closeSubpath()
+            path = path.united(tooth)
+    return path.simplified()
+
+
+def _paint_rag_coat(p, look, rig, group):
+    """布偶貓（重點色，照參考圖，全部平塗）：灰褐色的倒 V 臉罩和耳朵、背上大塊的淺奶茶色斑、
+    尾巴三段（尾根奶油白、中段淺灰棕、尾尖深灰棕）；手腳是白的"""
+    if group != "near":
+        return
+    pc = QColor(look.pat())
+    main = look.main()
+    saddle = _rag_mix(main, pc, RAG_SADDLE_K)
+    mid = _rag_mix(main, pc, RAG_MID_K)
+    dark = QColor(pc.darker(112))
+    p.setPen(Qt.NoPen)
+    rng = random.Random(look.seed)
+    # 背上的斑塊（邊緣清楚、形狀不規則）
+    for kind, cx, cy, rx, ry in rig.torsos:
+        if kind not in ("body", "haunch"):
+            continue
+        spots = [(-0.05, -0.72, 0.52, 0.42), (-0.55, -0.5, 0.32, 0.36), (0.42, -0.62, 0.26, 0.3)]
+        if kind == "haunch":
+            spots = [(-0.1, -0.55, 0.55, 0.42)]
+        p.setBrush(saddle)
+        for ox, oy, kx, ky in spots:
+            x, y = cx + rx * (ox + rng.uniform(-0.04, 0.04)), cy + ry * (oy + rng.uniform(-0.04, 0.04))
+            p.drawPath(blob(x, y, rx * kx, ry * ky, rng, 8))
+    # 尾巴：中段淺灰棕、尾尖深灰棕（交界是一撮撮的毛）
+    if rig.tail:
+        c, tw = rig.tail
+        for col, u0 in ((mid, 0.22), (dark, 0.62)):      # 分段色塊，交界畫深色描邊
+            band = _rag_band(c, tw, u0, 1.0)
+            p.setPen(_pen(RAG_LINE, 1.2))
+            p.setBrush(col)
+            p.drawPath(band)
+        p.setPen(Qt.NoPen)
+    # 耳朵外側
+    p.setBrush(pc)
+    for e in rig.ears:
+        p.drawPath(poly(e))
+    # 臉罩
+    if rig.head:
+        hx, hy, r = rig.head
+        fx = hx + r * 0.06
+        mask = QPainterPath()
+        mask.addEllipse(QPointF(fx, hy - r * 0.14), r * 1.1, r * 0.84)
+        blaze = QPainterPath()                  # 額頭中間一道白，往下變寬
+        blaze.moveTo(fx - r * 0.06, hy - r * 1.05)
+        blaze.lineTo(fx + r * 0.06, hy - r * 1.05)
+        blaze.quadTo(fx + r * 0.1, hy - r * 0.4, fx + r * 0.36, hy + r * 0.18)
+        blaze.lineTo(fx - r * 0.36, hy + r * 0.18)
+        blaze.quadTo(fx - r * 0.1, hy - r * 0.4, fx - r * 0.06, hy - r * 1.05)
+        blaze.closeSubpath()
+        muzzle = QPainterPath()
+        muzzle.addEllipse(QPointF(fx, hy + r * 0.44), r * 0.66, r * 0.42)
+        mask = mask.subtracted(blaze).subtracted(muzzle)
+        p.save()
+        p.setClipPath(ellipse(hx, hy + 1, r * 1.12, r * 0.98), Qt.IntersectClip)
+        p.setBrush(pc)
+        p.drawPath(mask)
+        p.setClipPath(mask, Qt.IntersectClip)   # 眼睛周圍深一階
+        p.setBrush(QColor(pc.darker(116)))
+        for s_ in (-1, 1):
+            p.drawEllipse(QPointF(fx + s_ * r * 0.45, hy + r * 0.02), r * 0.34, r * 0.3)
+        p.restore()
+
+
 def _paint_group(p, look, rig, parts, group):
     if not parts:
         return
@@ -2371,6 +2598,8 @@ def _paint_group(p, look, rig, parts, group):
     p.setClipPath(shape, Qt.IntersectClip)       # 用 Intersect：外面設的裁切（例如毯子下緣）才不會被蓋掉
     if ref_coon(look.b()):
         _paint_ref_coat(p, look, rig, group)
+    elif rag_doll(look.b()) and look.pattern == "point":
+        _paint_rag_coat(p, look, rig, group)
     elif look.b().get("redpanda"):
         _paint_redpanda(p, look, rig, group)
     else:
@@ -2389,6 +2618,8 @@ def _paint_group(p, look, rig, parts, group):
         p.setPen(_pen(QColor(look.main()).darker(190), 1.25))
     elif look.b().get("soft_outline") and not toon_coon(look.b()):
         p.setPen(_pen(QColor(60, 62, 68, 150), 1.0))
+    elif rag_doll(look.b()):                    # 布偶貓：粗粗的深色輪廓（像參考圖）
+        p.setPen(_pen(RAG_LINE, 2.2))
     else:
         p.setPen(_pen(outline_of(look.main() if look.pattern != "calico" else QColor("#6b5a50")),
                       1.0 if ref_coon(look.b()) else 1.7))
@@ -2396,6 +2627,8 @@ def _paint_group(p, look, rig, parts, group):
 
 
 def _face_color(look):
+    if rag_doll(look.b()):                      # 布偶貓：口鼻、下巴是白的（臉罩另外畫）
+        return look.main()
     return look.pat() if look.pattern == "point" else look.base()
 
 
@@ -2464,6 +2697,8 @@ def _paint_face(p: QPainter, look: CatLook, rig: Rig):
         inner = QColor(look.b()["accent"])
     if ref_coon(look.b()):
         inner = ref_pal(look)[2]
+    if rag_doll(look.b()):
+        inner = QColor("#f2aebd")
     p.setPen(Qt.NoPen)
     p.setBrush(inner)
     inner_k = 0.72 if ref_coon(look.b()) else 0.52
@@ -2486,6 +2721,14 @@ def _paint_face(p: QPainter, look: CatLook, rig: Rig):
                 q.moveTo(bx, by)
                 q.quadTo((bx + tx) / 2 + (k - 1.5) * 0.6, (by + ty) / 2, tx, ty)
                 p.drawPath(q)
+    if rag_doll(look.b()):                    # 布偶貓：耳朵裡幾撮白毛
+        p.setPen(_pen(QColor(255, 255, 255, 220), 0.55))
+        for (x1, y1), (x2, y2), (x3, y3) in rig.ears:
+            bx, by = (x1 + x3) / 2, (y1 + y3) / 2
+            for u in (0.38, 0.5, 0.62):
+                sx_, sy_ = x1 + (x3 - x1) * u, y1 + (y3 - y1) * u
+                p.drawLine(QPointF(sx_ + (bx - sx_) * 0.2, sy_ - 0.6),
+                           QPointF(sx_ + (x2 - sx_) * 0.32, sy_ + (y2 - sy_) * 0.32))
     p.setPen(_pen(QColor("#f4efe8") if not dark_face else QColor("#d8cfc6"), 1.6 if coon else 1.1))
     for a, b2 in ([] if ref_coon(look.b()) else rig.tufts):
         p.drawLine(QPointF(*a), QPointF(*b2))
@@ -2507,6 +2750,7 @@ def _paint_face(p: QPainter, look: CatLook, rig: Rig):
     elif shape == "coon":                     # 緬因貓：斜斜的杏仁眼（細節看 COON_FACES）
         cf = coon_face(look)
         ex, ey, eye_y, eye_x = r * cf["ex"], r * cf["ey"], hy + r * cf["eye_y"], r * cf["eye_x"]
+    rag = rag_doll(look.b())                  # 布偶貓：眼睛的形狀、高光跟其他貓一樣，只有顏色不同
     lx, ly = rig.look
     for s in (-1, 1):
         c = QPointF(fx + s * eye_x, eye_y)
@@ -2585,7 +2829,11 @@ def _paint_face(p: QPainter, look: CatLook, rig: Rig):
         p.setBrush(nose)
         p.drawPath(poly([(fx - nw, ny - r * 0.05), (fx + nw, ny - r * 0.05), (fx, ny + nw * 0.8)]))
         nw = 0
-    p.setPen(Qt.NoPen)
+    if rag:                                   # 布偶貓：粉紅色的小鼻子，有深色的邊
+        nose, nw = QColor("#f39aae"), r * 0.085
+        p.setPen(_pen(ink, 0.8))
+    else:
+        p.setPen(Qt.NoPen)
     p.setBrush(nose)
     p.drawPath(poly([(fx - nw, ny - r * 0.04), (fx + nw, ny - r * 0.04), (fx, ny + nw * 0.78)]))
     p.setBrush(Qt.NoBrush)
@@ -2616,15 +2864,21 @@ def _paint_face(p: QPainter, look: CatLook, rig: Rig):
             p.drawEllipse(QPointF(fx + r * 0.08, ny + r * 0.24), r * 0.08, r * 0.1)
             p.setBrush(Qt.NoBrush)
             p.setPen(_pen(line, 1.0))
+        if rag:                               # 布偶貓：黑色 w 字的微笑嘴
+            p.setPen(_pen(ink, 1.1))
         for s in (-1, 1):
             q = QPainterPath()
             q.moveTo(fx, ny + r * 0.07)
-            q.quadTo(fx + s * r * 0.02, ny + r * 0.2, fx + s * r * 0.14, ny + r * 0.16)
+            if rag:
+                q.quadTo(fx + s * r * 0.02, ny + r * 0.21, fx + s * r * 0.11, ny + r * 0.19)
+                q.quadTo(fx + s * r * 0.18, ny + r * 0.17, fx + s * r * 0.2, ny + r * 0.1)
+            else:
+                q.quadTo(fx + s * r * 0.02, ny + r * 0.2, fx + s * r * 0.14, ny + r * 0.16)
             p.drawPath(q)
 
     # 鬍鬚
     wc = QColor("#ece6df") if lum(face) < 0.55 else QColor("#6d5c56")
-    if coon:                                  # 緬因貓：長長的白鬍鬚
+    if coon or rag:                           # 緬因貓、布偶貓：長長的白鬍鬚
         wc = QColor("#fbfbf8")
     wc.setAlpha(190)
     p.setPen(_pen(wc, 0.7))
@@ -3255,6 +3509,24 @@ def paint_cat(p: QPainter, look: CatLook, rig: Rig, scale: float, flip: bool):
     if rig.head_clip is not None:
         p.save()
         p.setClipPath(rig.head_clip, Qt.IntersectClip)
+    if getattr(rig, "rag", None) is not None and look.b().get("sprite"):
+        try:
+            import breed_sprite
+            done = breed_sprite.paint(p, rig, GROUND_Y)
+        except Exception:                   # noqa: BLE001  圖讀不到：用向量畫法
+            done = False
+        if done == "overlay":               # 側面站姿：身體用向量畫，最後再蓋上參考圖的頭
+            rig.rag_overlay = True
+            done = False
+            vs = look.b().get("vector_as")  # 向量身體用比較簡單的畫法（緬因貓的向量畫法跟參考圖差太多）
+            if vs:
+                look = CatLook(name=look.name, breed=vs, pattern="tabby", main_color=look.main_color,
+                               pattern_color=look.pattern_color, eye_color=look.eye_color, seed=look.seed)
+        if done is True:
+            if rig.head_clip is not None:
+                p.restore()
+            p.restore()
+            return
     front_tail = rig.tail if rig.front_tail else None
     if front_tail:
         rig.tail = None
@@ -3295,7 +3567,11 @@ def paint_cat(p: QPainter, look: CatLook, rig: Rig, scale: float, flip: bool):
         p.drawEllipse(QPointF(bx, by), brx, bry)
         p.restore()
     _paint_overlay(p, look, rig)
-    _paint_face(p, look, rig)
+    if getattr(rig, "rag_overlay", False):      # 布偶貓側面站姿：不畫向量的臉，改蓋參考圖的頭
+        import breed_sprite
+        breed_sprite.paint_overlay(p, rig)
+    else:
+        _paint_face(p, look, rig)
     if front_tail:                              # 尾巴蓋在臉前面
         rig.tail = front_tail
         tr = Rig()

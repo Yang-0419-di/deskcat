@@ -61,34 +61,78 @@ def newest_source_time():
 
 
 ALLOWED = {".py", ".bat", ".md", ".txt", ".gitignore", ".spec", ".json", ".ico"}
-LIMIT_MB = 20
+LIMIT_MB = 60          # 程式碼（含布偶貓、緬因貓的零件圖）正常只有十幾 MB；超過這個才是真的混了大東西
 
 
-def check_size():
-    """要推上去的東西應該只有程式碼（幾 MB）。太大、或混了別的檔案（壓縮檔、exe、虛擬環境…）就停下來列出來"""
+def _code(n):
+    ext = os.path.splitext(n)[1].lower() or os.path.basename(n).lower()
+    return ext in ALLOWED
+
+
+def _remember_skip(names):
+    """把跳過的檔案記在 .git/info/exclude（只在這台電腦，不會傳上去），下次就不會再看到它們"""
+    path = os.path.join(HERE, ".git", "info", "exclude")
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        old = open(path, encoding="utf-8").read().splitlines() if os.path.exists(path) else []
+        pats = []
+        for n in names:
+            top = n.split("/")[0]
+            pat = "/" + top + "/" if "/" in n else "/" + n          # 整個資料夾（例如 素材/）或單一檔案
+            if pat not in old and pat not in pats:
+                pats.append(pat)
+        if pats:
+            with open(path, "a", encoding="utf-8") as f:
+                f.write("\n# publish.py 自動跳過的非程式檔\n" + "\n".join(pats) + "\n")
+    except OSError:
+        pass
+
+
+def remove_old_files():
+    """version.py 的 REMOVED 列的是舊版留下來、已經不用的檔案：解壓縮覆蓋不會刪掉它們，這裡幫忙刪"""
+    for n in getattr(version, "REMOVED", []) or []:
+        path = os.path.join(HERE, n)
+        if os.path.isfile(path):
+            try:
+                os.remove(path)
+                say("刪掉舊版留下來的檔案：" + n)
+            except OSError:
+                pass
+
+
+def filter_staged():
+    """只把程式碼傳上 GitHub。圖片、Word 檔、素材資料夾…這些自動跳過（留在你電腦裡），不會停下來"""
     names = [n for n in out(["git", "-c", "core.quotepath=false", "diff", "--cached", "--name-only",
                               "--diff-filter=AM"]).splitlines() if n]
-    sizes, odd = [], []
+    odd = [n for n in names if not _code(n)]
+    for i in range(0, len(odd), 50):                                 # 從這次要傳的東西裡拿掉
+        run(["git", "reset", "-q", "--"] + odd[i:i + 50], check=False, capture=True)
+    if odd:
+        say("這些不是程式，不會傳上 GitHub（檔案還在你的資料夾裡，下次也會自動略過）：")
+        for n in odd[:10]:
+            say("  - " + n)
+        if len(odd) > 10:
+            say("  …還有 %d 個" % (len(odd) - 10))
+        say("")
+        _remember_skip(odd)
+    total = 0
+    big = []
     for n in names:
+        if n in odd:
+            continue
         try:
             sz = os.path.getsize(os.path.join(HERE, n))
         except OSError:
             continue
-        sizes.append((sz, n))
-        ext = os.path.splitext(n)[1].lower() or os.path.basename(n).lower()
-        if ext not in ALLOWED:
-            odd.append(n)
-    total = sum(sz for sz, _ in sizes) / 1048576
-    if total <= LIMIT_MB and not odd:
+        total += sz
+        big.append((sz, n))
+    if total / 1048576 <= LIMIT_MB:
         return
-    run(["git", "reset", "-q"], check=False, capture=True)          # 先不要放進去
-    lines = ["這個資料夾裡有不是程式碼的東西，先停下來（總共 %.1f MB）：" % total, ""]
-    for sz, n in sorted(sizes, reverse=True)[:15]:
+    run(["git", "reset", "-q"], check=False, capture=True)
+    lines = ["要傳上去的程式碼太大了（%.1f MB），先停下來。最大的幾個：" % (total / 1048576), ""]
+    for sz, n in sorted(big, reverse=True)[:10]:
         lines.append("  %8.1f MB  %s" % (sz / 1048576, n))
-    if odd:
-        lines += ["", "不是程式碼的檔案（前 15 個）："] + ["  " + n for n in odd[:15]]
-    lines += ["", "請把這些檔案／資料夾搬到別的地方（這個資料夾只放解壓縮出來的程式），",
-              "或是把它們的名字加進 .gitignore，再執行一次 publish.bat。"]
+    lines += ["", "這通常是資料夾裡混了別的 .py 專案或備份。請把不相干的東西搬走，再執行一次 publish.bat。"]
     fail("\n".join(lines))
 
 
@@ -210,8 +254,9 @@ def main():
         run(["git", "reset", "-q", "origin/main"])
     else:
         run(["git", "rm", "-r", "-q", "--cached", "--ignore-unmatch", "."], check=False, capture=True)
+    remove_old_files()
     run(["git", "add", "-A"])
-    check_size()
+    filter_staged()
     if run(["git", "diff", "--cached", "--quiet"], check=False).returncode != 0:
         run(["git", "commit", "-q", "-m", TAG])
     say("推上 GitHub…")
