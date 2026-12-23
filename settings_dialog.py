@@ -270,9 +270,19 @@ class CatSettingsDialog(QDialog):
             self.main_label.setText("毛色（背、尾巴）")
             self.pat_label.setText("深色（腳、肚子）")
             self.pat_sw.setEnabled(True)
-        coon = BREEDS[self.look.breed].get("coon_style") == "ref"      # 緬因貓：四種顏色分開設定
+        sprite = BREEDS[self.look.breed].get("sprite")                  # 照參考圖畫的品種（布偶貓、緬因貓）：花紋固定，換毛色、花紋色、眼睛
+        coon = BREEDS[self.look.breed].get("coon_style") == "ref" and not sprite   # 舊的向量緬因貓：四種顏色分開設定
         for w in (self.mane_label, self.mane_sw, self.acc_label, self.acc_sw):
             w.setVisible(coon)
+        if sprite:
+            self.pattern.setEnabled(False)
+            self.pat_sw.setEnabled(True)
+            if sprite == "ragdoll":
+                self.main_label.setText("底色（身體）")
+                self.pat_label.setText("重點色（臉、耳朵、尾巴）")
+            else:
+                self.main_label.setText("毛色（底毛）")
+                self.pat_label.setText("條紋顏色")
         if coon:
             self.main_label.setText("身體＋臉")
             self.pat_label.setText("條紋顏色")

@@ -49,6 +49,10 @@ BREEDS = {
                       ref_palette=dict(cream="#fbf9ef", accent="#d9d4cc", inner="#f2a9a6", tip=0.14, patch=2.4),
                       preset=dict(pattern="tabby", main_color="#b4aea7", pattern_color="#5e5955",
                                   eye_color="#d1a34a")),
+    # 加菲貓（異國短毛貓）：照使用者的參考圖（橘色虎斑、扁臉大眼睛、圓滾滾的短腿）。站起來的向量身體用短毛貓的簡單畫法
+    "exotic": dict(name="加菲貓（異國短毛）", body_rx=27, body_ry=22, head_r=16.5, face="flat",
+                   ear="small", leg_len=12, leg_w=9.5, tail_w=8, fluffy=False, sprite="exotic", vector_as="shorthair",
+                   preset=dict(pattern="tabby", main_color="#e9a962", pattern_color="#cc7c3e", eye_color="#b9802f")),
     # 塞爾凱克捲毛貓：全身一圈一圈的捲毛（邊緣波浪狀、身上有捲捲的漩渦），胸前一塊奶油色的捲毛圍兜
     "selkirk": dict(name="塞爾凱克捲毛貓", body_rx=28, body_ry=17, head_r=16, face="round",
                     ear="big", leg_len=15, leg_w=8.5, tail_w=12, fluffy=True, curly=True,
@@ -65,8 +69,10 @@ BREEDS = {
                                    eye_color="#c9a24a")),
 }
 
-FIXED_LOOK = {"ragdoll": dict(BREEDS["ragdoll"]["preset"]),
-              "mainecoon": dict(BREEDS["mainecoon"]["preset"], mane_color="", accent_color="")}   # 外觀固定（照參考圖）的品種
+# 照參考圖畫的品種：花紋固定（布偶貓重點色、緬因貓虎斑），毛色、花紋色、眼睛顏色可以換（sprite_color.py）
+FIXED_LOOK = {"ragdoll": dict(pattern="point"),
+              "mainecoon": dict(pattern="tabby", mane_color="", accent_color=""),
+              "exotic": dict(pattern="tabby", mane_color="", accent_color="")}
 
 PATTERNS = {
     "solid":   "純色",
@@ -1520,7 +1526,7 @@ def build_rig(look, pose, t, phase=0.0, look_vec=(0.0, 0.0), eyes=None, mouth="n
     if sb:                                     # 用參考圖畫的品種：這些動作用零件組出來（breed_sprite.py）
         ex = extra or {}
         if pose in RAG_POSES:
-            rig.rag = dict(breed=sb, pose=pose, t=t, amount=amount)
+            rig.rag = dict(breed=sb, pose=pose, t=t, amount=amount, seed=look.seed % 997, nest=bool(ex.get("nest")))
         elif pose == "type":
             rig.rag = dict(breed=sb, pose="type", t=t)
         elif pose in ("standup", "belly_up"):
@@ -1532,6 +1538,22 @@ def build_rig(look, pose, t, phase=0.0, look_vec=(0.0, 0.0), eyes=None, mouth="n
             hp = getattr(rig, "head_parts", [])     # 向量的頭不畫（換成參考圖的頭）
             rig.near = [q for q in rig.near if not any(q is h for h in hp)]
             rig.ears, rig.tufts = [], []
+    return rig
+
+
+def costume_face_only(look, rig, t):
+    """參考圖畫的品種（布偶貓、緬因貓、加菲貓）穿造型衣（站著以外的動作）：
+    參考圖的身體、腳、尾巴跟造型衣的形狀對不上（會從衣服裡露出來），所以改成跟一般貓一樣用向量的身體（被衣服蓋住），
+    只有臉用參考圖的頭（側面動作用側面的頭、正面動作用正面的頭、仰躺用轉 90 度的正面頭），從帽子的洞露出來"""
+    sb = look.b().get("sprite")
+    if not sb:
+        return rig
+    rig.cs_face = True                                     # 畫的時候：身體用最簡單的短毛向量畫法、頭只畫在帽子的臉洞裡
+    pose = "belly_side" if getattr(rig, "head_rot", None) else ("standup" if rig.no_flip else "standup_side")
+    rig.rag = dict(breed=sb, pose=pose, t=t, amount=0.0, face_up=getattr(rig, "face_up", 0.0))
+    hp = getattr(rig, "head_parts", [])
+    rig.near = [q for q in rig.near if not any(q is h for h in hp)]
+    rig.ears, rig.tufts = [], []
     return rig
 
 
@@ -2586,6 +2608,9 @@ def _paint_rag_coat(p, look, rig, group):
         p.restore()
 
 
+_OUTLINE = None          # (顏色, 粗細)：有設定時 _paint_group 的輪廓一律用這個
+
+
 def _paint_group(p, look, rig, parts, group):
     if not parts:
         return
@@ -2614,12 +2639,14 @@ def _paint_group(p, look, rig, parts, group):
         p.drawPath(shape)
     p.restore()
     p.setBrush(Qt.NoBrush)
-    if look.b().get("curly"):                   # 捲毛貓：細一點、偏毛色的柔和輪廓（像參考圖）
+    if _OUTLINE:                                # 參考圖品種站起來時：向量身體的輪廓跟頭上的線一樣細、一樣顏色
+        p.setPen(_pen(*_OUTLINE))
+    elif look.b().get("curly"):                 # 捲毛貓：細一點、偏毛色的柔和輪廓（像參考圖）
         p.setPen(_pen(QColor(look.main()).darker(190), 1.25))
     elif look.b().get("soft_outline") and not toon_coon(look.b()):
         p.setPen(_pen(QColor(60, 62, 68, 150), 1.0))
-    elif rag_doll(look.b()):                    # 布偶貓：粗粗的深色輪廓（像參考圖）
-        p.setPen(_pen(RAG_LINE, 2.2))
+    elif rag_doll(look.b()):                    # 布偶貓：深色輪廓（粗細跟緬因貓一樣）
+        p.setPen(_pen(RAG_LINE, 1.7))      # 跟緬因貓一樣粗
     else:
         p.setPen(_pen(outline_of(look.main() if look.pattern != "calico" else QColor("#6b5a50")),
                       1.0 if ref_coon(look.b()) else 1.7))
@@ -3486,6 +3513,8 @@ def _paint_overlay(p, look, rig):
 
 def paint_cat(p: QPainter, look: CatLook, rig: Rig, scale: float, flip: bool):
     """把貓畫在 painter 上，(0,0) 是畫布左上角。"""
+    global _OUTLINE
+    _OUTLINE = None
     p.save()
     p.setRenderHint(QPainter.Antialiasing, True)
     p.scale(scale, scale)
@@ -3512,13 +3541,17 @@ def paint_cat(p: QPainter, look: CatLook, rig: Rig, scale: float, flip: bool):
     if getattr(rig, "rag", None) is not None and look.b().get("sprite"):
         try:
             import breed_sprite
-            done = breed_sprite.paint(p, rig, GROUND_Y)
+            done = breed_sprite.paint(p, rig, GROUND_Y, (look.main_color, look.pattern_color, look.eye_color))
         except Exception:                   # noqa: BLE001  圖讀不到：用向量畫法
             done = False
         if done == "overlay":               # 側面站姿：身體用向量畫，最後再蓋上參考圖的頭
             rig.rag_overlay = True
+            rig.rag_colors = (look.main_color, look.pattern_color, look.eye_color)
             done = False
+            _OUTLINE = (QColor(breed_sprite.INK), breed_sprite.OUTLINE_W)
             vs = look.b().get("vector_as")  # 向量身體用比較簡單的畫法（緬因貓的向量畫法跟參考圖差太多）
+            if getattr(rig, "cs_face", False):   # 穿造型衣：身體被衣服蓋住，用短毛（長毛的胸毛會從衣服下面跑出來）
+                vs = "shorthair"
             if vs:
                 look = CatLook(name=look.name, breed=vs, pattern="tabby", main_color=look.main_color,
                                pattern_color=look.pattern_color, eye_color=look.eye_color, seed=look.seed)
@@ -3551,6 +3584,8 @@ def paint_cat(p: QPainter, look: CatLook, rig: Rig, scale: float, flip: bool):
             bc = QColor("#2a1d18")
         else:
             bc = QColor("#fbf5ea")                   # 大部分貓咪的肚子是淺色的
+            if getattr(rig, "rag_overlay", False):   # 參考圖品種：肚子跟著選的毛色（換成藍色重點、奶油色…時才不會不搭）
+                bc = QColor(getattr(rig, "rag_colors", ("#fbf5ea",))[0]).lighter(103)
             if look.pattern in ("solid", "tabby") and QColor(look.base()).lightness() > 90:
                 bc = QColor(look.base()).lighter(135)
         g = QRadialGradient(QPointF(bx, by), max(brx, bry))
@@ -3569,7 +3604,7 @@ def paint_cat(p: QPainter, look: CatLook, rig: Rig, scale: float, flip: bool):
     _paint_overlay(p, look, rig)
     if getattr(rig, "rag_overlay", False):      # 布偶貓側面站姿：不畫向量的臉，改蓋參考圖的頭
         import breed_sprite
-        breed_sprite.paint_overlay(p, rig)
+        breed_sprite.paint_overlay(p, rig, getattr(rig, "rag_colors", None))
     else:
         _paint_face(p, look, rig)
     if front_tail:                              # 尾巴蓋在臉前面
@@ -3596,6 +3631,7 @@ def paint_cat(p: QPainter, look: CatLook, rig: Rig, scale: float, flip: bool):
         for bn in (rig.beans if isinstance(rig.beans, list) else [rig.beans]):
             _paint_beans(p, look, bn)
     p.restore()
+    _OUTLINE = None
 
 
 def _paint_beans(p, look, beans):

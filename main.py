@@ -17,7 +17,7 @@ from PySide6.QtGui import (QPainter, QColor, QFont, QCursor, QGuiApplication, QP
 from PySide6.QtWidgets import QApplication, QWidget, QMenu, QSystemTrayIcon, QMessageBox
 
 from window_tops import get_platforms
-from cat_render import (CatLook, build_rig, paint_cat, head_anchor, CANVAS_W, CANVAS_H, GROUND_Y,
+from cat_render import (CatLook, build_rig, costume_face_only, paint_cat, head_anchor, CANVAS_W, CANVAS_H, GROUND_Y,
                         MIRROR_X, BREEDS, random_look, climb_anchor, face_reach, head_front, rig_boxhead)
 from toy_render import (TOYS, TOY_ORDER, TOY_SCALE, toy_pixmap, BOX_PEEK, BOX_PAW, BOX_RIM_Y, BOX_MOUTH_Y,
                         den_path, den_center, den_rim, family, styles, TOY_COLORS)
@@ -362,6 +362,7 @@ class CatWindow(QWidget):
         self.sleep_retry = False         # 走去睡覺的地方逾時：再找一次（第二次還到不了才睡地板）
         self.hop_route = []              # 太高跳不上去時，一層一層跳上去的路線（平台的 hwnd）
         self.last_toy = (None, 0.0)      # 上一個玩過的玩具（避免一直玩同一個）
+        self.awake_since = time.monotonic()   # 什麼時候醒來的（剛開程式也算剛醒）
         self.next_poop = time.monotonic() + random.uniform(5, 15) * 60   # 下一次便便的時間
         self.poop_done = False
         self.want_poop = False           # 正要去貓砂盆便便
@@ -478,6 +479,8 @@ class CatWindow(QWidget):
             self.bite = None
             if getattr(self.app, "biter", None) is self:
                 self.app.biter = None
+        if getattr(self, "state", None) in ("sleep", "belly") and st not in ("sleep", "belly"):
+            self.awake_since = time.monotonic()            # 睡醒了：接下來 3 分鐘不睏
         if st == "sleep" and self.state != "belly":
             self.sleep_belly = False                       # 新睡一覺：姿勢重新決定（go_sleep 會擲骰子）
         if st == "sleep":
@@ -537,6 +540,14 @@ class CatWindow(QWidget):
                    "robot": ("robot", 1)}
 
     BELLY_CHANCE = 0.4               # 睡覺時仰躺著睡的機率（在哪裡睡都一樣）
+    SLEEP_COOLDOWN = 180.0           # 剛睡醒幾秒內完全不睏（自己打盹、在貓窩／毯子／陽光上睡著、一起睡都不會發生）
+    SLEEP_RAMP = 600.0               # 之後再過幾秒慢慢變到最睏
+
+    def drowsy(self):
+        """想睡的程度 0～1：剛睡醒 3 分鐘是 0，之後 10 分鐘慢慢變到 1。
+        自己打盹、玩可以睡覺的玩具時睡著、跑去跟別隻一起睡，機率都乘上這個（離開電腦、你叫牠睡不受影響）"""
+        awake = time.monotonic() - getattr(self, "awake_since", 0.0)
+        return max(0.0, min(1.0, (awake - self.SLEEP_COOLDOWN) / self.SLEEP_RAMP))
 
     def sleepy(self, reason="nap"):
         self.next_belly = random.random() < self.BELLY_CHANCE   # 這一覺要不要仰躺著睡
@@ -1086,7 +1097,7 @@ class CatWindow(QWidget):
             "stretch": 6 * special,
             "flip": 7 * special if stage < 2 else 0,
             "standup": 2 * special if stage < 3 else 0,
-            "nap": 5 * nap_k,
+            "nap": 5 * nap_k * self.drowsy(),
             "talk": 5,
             "turn": 6,
         }
@@ -1951,7 +1962,7 @@ class CatWindow(QWidget):
         if toy.kind == "robot":                              # 坐上掃地機器人：兜風（一半的機率直接睡著）
             self.snap_robot()
             self.robot_board = time.monotonic()
-            if random.random() < self.ROBOT_SLEEP and not self.want_sleep:
+            if random.random() < self.ROBOT_SLEEP * self.drowsy() and not self.want_sleep:
                 self.robot_nap()
                 self.say(random.choice(["（坐上去就睏了…）", "晃呀晃…好睏", "呼嚕…"]), 1.6, mouth=False)
                 return
@@ -2034,7 +2045,7 @@ class CatWindow(QWidget):
         nest = toy.kind in ("box", "bed", "hammock", "perch")
         wander = self.app.cfg["wander"]
         weights = {
-            "nap": 0 if toy.kind == "box" else (30 if nest else (16 if toy.kind == "cushion" else 9)),
+            "nap": (0 if toy.kind == "box" else (30 if nest else (16 if toy.kind == "cushion" else 9))) * self.drowsy(),
             "groom": 0 if toy.kind == "box" else 10,
             "knead": 9 if toy.kind in ("bed", "cushion", "hammock", "perch") else 0,
             "peek": 26 if toy.kind == "box" else 0,
@@ -3137,7 +3148,7 @@ class CatWindow(QWidget):
                 self.sleep_now(1.6)
             elif now > a["until"]:
                 self.toy_act = None
-                if toy.kind == "blanket" or (self.surface and random.random() < 0.7):
+                if random.random() < (1.0 if toy.kind == "blanket" else (0.7 if self.surface else 0.0)) * self.drowsy():
                     self.go_sleep("nap")
                     self.state_until = time.monotonic() + random.uniform(25, 60)
                     self.say("（呼嚕…）", 1.6, mouth=False)
@@ -3148,8 +3159,11 @@ class CatWindow(QWidget):
                 self.sleep_now(1.4)
             elif now > a["until"]:
                 self.toy_act = None
-                self.go_sleep("nap")
-                self.state_until = time.monotonic() + random.uniform(30, 70)
+                if random.random() < self.drowsy():         # 曬完：睏了才睡，不睏就起來
+                    self.go_sleep("nap")
+                    self.state_until = time.monotonic() + random.uniform(30, 70)
+                else:
+                    self.set_state("sit", self.rest())
         elif act == "peek":
             if now > a["until"]:
                 then = a.get("then")
@@ -4193,10 +4207,19 @@ class CatWindow(QWidget):
                 pose, extra = "standup", {"slim": 0.8, "arm": 0.62, "face_up": amount}
                 eyes, mouth = "closed", ("open" if amount > 0.25 else "normal")
                 amount = 0.0
-        rig = build_rig(self.look, pose, t, phase=self.phase, look_vec=look, eyes=eyes,
+        if pose == "sleep" and self.surface:                    # 縮成一團睡覺：在貓窩裡頭維持原本的高度（剛好從窩邊露出來），其他地方頭低到跟身體差不多高
+            tk = self.surface_toy()
+            if tk is not None and tk.kind == "bed":
+                extra = dict(extra or {}, nest=True)
+        blook = self.look
+        if cs and self.look.b().get("sprite"):            # 參考圖品種穿造型衣：骨架用短毛貓的（長毛的胸毛、蓬尾巴不會從衣服跑出來）
+            blook = CatLook(name=self.look.name, breed="shorthair", main_color=self.look.main_color,
+                            pattern_color=self.look.pattern_color, eye_color=self.look.eye_color, seed=self.look.seed)
+        rig = build_rig(blook, pose, t, phase=self.phase, look_vec=look, eyes=eyes,
                         mouth=mouth, swing=self.swing, amount=amount, extra=extra)
         if cs:
-            CS.strip_tail(rig, self.look)
+            CS.strip_tail(rig, blook)
+            costume_face_only(self.look, rig, t)          # 參考圖品種：衣服就是身體，只露出參考圖的臉
         if st == "toy" and self.toy_act and self.toy_act["act"] == "slide" and self.toy_act.get("ang"):
             rig.rotate = (MIRROR_X, GROUND_Y, self.toy_act["ang"])       # 順著滑道傾斜
         if st == "shot" and self.shot:                                     # 順著飛的方向轉（頭朝前）
@@ -4976,8 +4999,8 @@ class DeskCatApp:
             # 一起睡：對方睡在地上才擠過去（睡在貓窩、平台上的，走過去只會睡在它底下的地板）；
             # 自己有地方睡的時候不會跑去地板一起睡（你從選單叫牠去的除外）
             floor = [o for o in asleep if not o.surface]
-            if floor and (manual or not any(cat.sleep_spot_ok(t) for t in self.toys)):
-                opts["cuddle"] = (3, min(floor, key=near))
+            if floor and (manual or (cat.drowsy() > 0 and not any(cat.sleep_spot_ok(t) for t in self.toys))):
+                opts["cuddle"] = (3 * (1.0 if manual else cat.drowsy()), min(floor, key=near))
         return opts
 
     def greet(self, newcat):

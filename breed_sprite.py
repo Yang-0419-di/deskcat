@@ -57,9 +57,31 @@ STRETCH_PIVOT = SIDE_HEAD_C = (0.0, 0.0)
 POSE_DX = {}
 SIT_LEG_SKIP = 0.0
 SIT_FILL_ON_TOP = False
+LEG_EXT_FROM = 0.62                    # 腳的圖從髖往下多少比例以後才開始拉長（上面跟身體重疊，不拉）
+LEG_EXT = 0.0                          # 長腿品種：站／走／跑…時腳拉長多少（參考圖像素）
 F_EYES = ()
 F_EYE_R = (1.0, 1.0)
 F_MASK = QColor("#000000")
+SIT_HEAD_PIV = None                    # 坐著時頭轉動的軸（後頸）；None = NECK
+SIT_THIGH = None                       # 坐著時大腿的弧線 (cx, cy, rx, ry, 起始角, 弧長)；None = 不畫
+FFAR_FROM_FRONT = None                 # 遠側前腳改用近側前腳（往前移, 腳掌高多少）；None = 用參考圖的遠側前腳
+GROOM_SPLIT = 0.5                      # 理毛：前腳從哪裡分成上臂／前臂（從髖往下的比例）
+GROOM_UPPER_ANG = 35.0                 # 理毛：上臂往前幾度
+GROOM_PAW = (14.0, 22.0)               # 理毛：腳掌尖在嘴巴的哪裡（參考圖 px，往前、往下）
+SIT_HIND_UP = 6.0                      # 遠側後腳的腳掌比近側的高多少（參考圖 px，看起來在另一邊）
+SIT_GAP_FILL = None                    # 坐著時兩隻後腳中間、肚子下面的縫填毛 (x0, x1, y0, y1, 取花紋的 sx, sy)；None = 不填
+SIT_HIND_DX = None                     # 坐著時露出來的後腳腳掌放在屁股前面多遠（參考圖 px）；None = 不畫
+SLEEP_LOW = (0.0, 0.0)                 # 不在貓窩睡覺：(整隻繞屁股往前趴低幾度, 頭再繞後頸往下最多幾度)
+SLEEP_LOW_TAIL = None                  # 不在貓窩睡覺：尾巴再繞 (px, py) 轉幾度 (角度, px, py)（負的＝往下貼地）；None = 不轉
+SLEEP_RUMP = None                      # 尾巴放低時，尾巴根和背的尖角修成圓弧 (背上 bx, by, 尾巴上緣 tx, ty, 控制點 cx, cy)
+SLEEP_LOW_EXTRA = 0.0                  # 不在貓窩睡覺：頭放到下巴貼地之後再往下多少（參考圖 px，下巴的長毛埋到地面下）
+SLEEP_TAIL_ANG = -78.0                 # 睡覺時尾巴轉幾度放下來
+SLEEP_HEAD = (-2.0, 8.0, 6.0)           # 睡覺時頭往前、往下挪多少、低頭幾度
+SIT_DROP = 0.0                         # 坐著時身體再往下沉多少（參考圖像素）
+SIT_TAIL_ANG = -62.0                   # 坐著時尾巴（跟著身體轉之後）再轉幾度放到地上
+SIT_HEAD_UP = -3.0                     # 坐著時頭「擺正」的角度（看起來正、胸口接縫最小）
+RECOLOR = None
+OUTLINE_W = 0.8
 FILL_KEYS = ("fill_back", "fill_front")
 
 POSES = {"stand", "sit", "groom", "yawn", "lick", "sleep", "stretch", "crouch",
@@ -79,12 +101,65 @@ MIRROR_X = 70.0
 _imgs = {}
 
 
+_colors = None                         # 這隻貓選的顏色 (毛色, 花紋色, 眼睛顏色)；None = 參考圖原色
+
+
+def set_colors(colors):
+    """畫之前設定這隻貓的顏色（cat_render 傳 look 的顏色進來）"""
+    global _colors
+    _colors = tuple(colors) if colors else None
+
+
+def _eff_colors():
+    rc = globals().get("RECOLOR")
+    if not rc or not _colors:
+        return None
+    if tuple(QColor(c).name() for c in _colors) == tuple(QColor(c).name() for c in rc["default"]):
+        return None
+    return tuple(QColor(c).name() for c in _colors)
+
+
 def _img(key):
-    k = (_cur, key)
+    if key.endswith("@dark"):                      # 遠側的腳：原圖暗一點（14%）
+        k = (_cur, key, _eff_colors())
+        if k not in _imgs:
+            x, y, src = _img(key[:-5])
+            img = src.convertToFormat(QImage.Format_ARGB32_Premultiplied)
+            q = QPainter(img)
+            q.setCompositionMode(QPainter.CompositionMode_SourceAtop)
+            q.fillRect(img.rect(), QColor(0, 0, 0, 36))
+            q.end()
+            _imgs[k] = (x, y, img)
+        return _imgs[k]
+    cols = _eff_colors()
+    k = (_cur, key, cols)
     if k not in _imgs:
         (x, y), data = (ART.IMG.get(key) or ART_FRONT.IMG[key])
         img = QImage.fromData(base64.b64decode(data), "PNG")
+        if not img.isNull() and cols:
+            try:
+                import sprite_color
+                prot = [(x0 - x, y0 - y, x1 - x, y1 - y) for x0, y0, x1, y1 in RECOLOR.get("protect", {}).get(key, ())]
+                eyes = [(cx - x, cy - y, rx, ry) for cx, cy, rx, ry in RECOLOR.get("eyes", {}).get(key, ())]
+                img = sprite_color.recolor_qimage(img, RECOLOR, *cols, protect=prot, eyes=eyes)
+            except Exception:      # noqa: BLE001  沒有 numpy 之類：用原色
+                pass
         _imgs[k] = (x, y, img) if not img.isNull() else None
+    return _imgs[k]
+
+
+def _c(qc):
+    """補畫用的顏色（臉罩、奶油白）也跟著換色"""
+    cols = _eff_colors()
+    if not cols:
+        return qc
+    k = ("color", _cur, QColor(qc).name(), cols)
+    if k not in _imgs:
+        try:
+            import sprite_color
+            _imgs[k] = sprite_color.recolor_color(qc, RECOLOR, *cols)
+        except Exception:          # noqa: BLE001
+            _imgs[k] = qc
     return _imgs[k]
 
 
@@ -105,20 +180,64 @@ def _draw(p, key, tr=None):
         p.restore()
 
 
-def _bend(p, key, k, hip_y, tr=None, step=2.0):
-    """把腳那塊圖彎過去：第 y 列往旁邊挪 k * (y - 髖) ^ 2 / 跨度（髖關節不動，腳掌挪最多）"""
-    x0, y0, img = _img(key)
+def _bend(p, key, k, hip_y, tr=None, step=2.0, ext=0.0, dark=False):
+    """把腳那塊圖彎過去：第 y 列往旁邊挪 k * (y - 髖) ^ 2 / 跨度（髖關節不動，腳掌挪最多）
+    ext：腳拉長多少（參考圖像素）。只拉長腳掌以上那一段（腳掌形狀不變），髖關節不動
+    dark：當遠側的腳用（暗一點）"""
+    dk = "@dark" if dark else ""
+    lines = (getattr(ART, "LINES", None) or {}).get(key)
+    if lines and (key + "_nl") in ART.IMG:               # 這隻腳的黑線另外用向量畫（粗細才不會被拉長、彎曲改變）
+        x0, y0, img = _img(key)
+        y_end = y0 + img.height()
+        x0, y0, img = _img(key + "_nl" + dk)
+    else:
+        lines = None
+        x0, y0, img = _img(key + dk)
+        y_end = y0 + img.height()
     if tr is not None:
         p.save()
         p.setTransform(tr, True)
-    span = (y0 + img.height()) - hip_y
+    span = y_end - hip_y
+    a0, a1 = span * LEG_EXT_FROM, span * 0.88            # 只拉長小腿那一段（肚子下面露出來的腳，腳掌以上）
+    gain = (a1 - a0 + ext) / (a1 - a0) if ext else 1.0
+    span2 = span + ext
+
+    def ymap(yy):                                         # 參考圖的列 → 拉長後的位置
+        d = yy - hip_y
+        if d <= a0:
+            return yy
+        if d <= a1:
+            return hip_y + a0 + (d - a0) * gain
+        return yy + ext
+
     y = 0.0
     while y < img.height():
-        h = min(step, img.height() - y)
-        d = max(0.0, y0 + y + h / 2 - hip_y)
-        dx = k * d * d / max(1.0, span)
-        p.drawImage(QRectF(x0 + dx, y0 + y, img.width(), h + 0.6), img, QRectF(0, y, img.width(), h + 0.6))
-        y += step
+        dd = y0 + y - hip_y
+        st = step / gain if a0 <= dd < a1 else step           # 拉長的那段切細一點，邊緣才不會一階一階
+        h = min(st, img.height() - y)
+        top, bot = ymap(y0 + y), ymap(y0 + y + h)
+        d = max(0.0, (top + bot) / 2 - hip_y)
+        dx = k * d * d / max(1.0, span2)
+        p.drawImage(QRectF(x0 + dx, top, img.width(), bot - top + 0.6 * gain), img, QRectF(0, y, img.width(), h + 0.6))
+        y += st
+    if lines:
+        def mp(x, yy):
+            y2 = ymap(yy)
+            d = max(0.0, y2 - hip_y)
+            return QPointF(x + k * d * d / max(1.0, span2), y2)
+        path = QPainterPath()
+        for ln in lines:
+            pts = []
+            for (x, yy), (x2, yy2) in zip(ln, ln[1:]):         # 每段切細，彎曲後才是平順的弧線
+                n = max(1, int(abs(yy2 - yy) / 2))
+                pts += [(x + (x2 - x) * j / n, yy + (yy2 - yy) * j / n) for j in range(n)]
+            pts.append(ln[-1])
+            path.moveTo(mp(*pts[0]))
+            for q in pts[1:]:
+                path.lineTo(mp(*q))
+        p.setPen(_pen(LINE_W))
+        p.setBrush(Qt.NoBrush)
+        p.drawPath(path)
     if tr is not None:
         p.restore()
 
@@ -153,7 +272,7 @@ def _head(p, rig, tr):
         rx, ry = EYE_R
         for ex, ey in EYES:
             p.setPen(Qt.NoPen)
-            p.setBrush(MASK)
+            p.setBrush(_c(MASK))
             p.drawEllipse(QPointF(ex, ey), rx, ry)
             p.setPen(_pen(4.2))
             p.setBrush(Qt.NoBrush)
@@ -235,21 +354,22 @@ def _ground_line(p, key, tr, cut_y, ground):
 # ---------------------------------------------------------------- 各種動作
 def _stand(p, rig, info):
     angles = info.get("angles") or (0, 0, 0, 0)
-    body = info.get("body_tr") or QTransform()
+    ext = info.get("ext", LEG_EXT)                        # 長腿品種：腳拉長、身體跟著抬高
+    body = QTransform.fromTranslate(0, -ext) * (info.get("body_tr") or QTransform())
     p.save()
     p.setTransform(_rot(*TAIL_PIVOT, -info.get("sway", 0.0) * 2.2) * body, True)
     _draw(p, "tail")
     p.restore()
-    _bend(p, "leg_bfar", _k(angles[3]), HIP_FAR_Y, body)
-    _bend(p, "leg_ffar", _k(angles[1]), HIP_FAR_Y, body)
+    _bend(p, "leg_bfar", _k(angles[3]), HIP_FAR_Y, body, ext=ext)
+    _far_front(p, _k(angles[1]), body, ext)
     head = info.get("head_tr") or QTransform()
     if info.get("head_tr") is not None:
         _neck(p, head * body)
     _draw(p, "body", body)
     _draw(p, "fill_back", body)
     _draw(p, "fill_front", body)
-    _bend(p, "leg_back", _k(angles[2]), HIP_Y, body)
-    _bend(p, "leg_front", _k(angles[0], info.get("front_k", 0.8), info.get("front_lim", 0.5)), HIP_Y, body)
+    _bend(p, "leg_back", _k(angles[2]), HIP_Y, body, ext=ext)
+    _bend(p, "leg_front", _k(angles[0], info.get("front_k", 0.8), info.get("front_lim", 0.5)), HIP_Y, body, ext=ext)
     _head(p, rig, head * body)
 
 
@@ -258,37 +378,282 @@ def _sit(p, rig, info, pose):
     t = info.get("t", 0.0)
     tilt = SIT_TILT
     R = SIT_PIVOT                                 # 屁股著地的那一點
-    body = _rot(*R, tilt)
+    body = _rot(*R, tilt) * QTransform.fromTranslate(0, SIT_DROP)   # 短腿胖胖的品種：整隻再往下坐一點（屁股貼地）
     ground = AY
     p.save()
     p.setClipRect(QRectF(-2000, -2000, 5000, ground + 2000 + 1))
     # 尾巴：放到地上、往前繞
-    tail = _rot(*TAIL_PIVOT, -62 + 3 * math.sin(t * 1.8)) * body
+    tail = _rot(*TAIL_PIVOT, SIT_TAIL_ANG + 3 * math.sin(t * 1.8)) * body
     _draw(p, "tail", tail)
     # 遠側前腳：直直撐地（暗一點，在近側那隻後面一點）
     _sit_leg(p, "leg_front_far", body, LEG_FRONT_HIP_X, SIT_FAR_DX, ground)
+    _sit_hind(p, body, ground)                    # 遠側的後腳：在身體最後面、暗一點、腳掌高一點（看起來在另一邊）
+    if SIT_GAP_FILL:                              # 兩隻後腳中間肚子下面的縫：用身體側面的毛填滿（蓋在遠側後腳上面）
+        _sit_gap_fill(p, _rot(*R, tilt), ground)
+    if SIT_DROP:                                  # 往下坐的品種：後腳不跟著往下沉（不然腳掌會被地面切掉），
+        _draw_hind(p, _rot(*R, tilt))             # 畫在身體後面，屁股下面露出小腿和踩在地上的腳掌
     _neck(p, info["head_tr"], body)
     _draw(p, "body", body)
-    _draw(p, "fill_back", body)
+    if not SIT_DROP:
+        _draw(p, "fill_back", body)
     _draw(p, "fill_front", body)
-    _draw(p, "leg_back", body)                    # 後腳跟著身體轉：變成往前收在身體下面的大腿和腳掌
+    if not SIT_DROP:
+        _draw(p, "leg_back", body)                # 後腳跟著身體轉：變成往前收在身體下面的大腿和腳掌
+    _sit_thigh(p, body)
     # 近側前腳
-    if pose == "groom":                           # 理毛：前腳舉到嘴邊
-        hip = body.map(QPointF(LEG_FRONT_HIP_X, HIP_Y))
-        mouth = info["head_tr"].map(QPointF(*MOUTH)) if info.get("head_tr") else hip
-        ang = math.degrees(math.atan2(mouth.y() + 12 - hip.y(), mouth.x() - 10 - hip.x())) - 90
-        lt = QTransform()
-        lt.translate(hip.x(), hip.y())
-        lt.rotate(ang + 4 * math.sin(t * 9))
-        lt.scale(1.0, 0.9)
-        lt.translate(-LEG_FRONT_HIP_X, -HIP_Y)
-        _draw(p, "leg_front", lt)
+    if pose == "groom":                           # 理毛：上臂從肩膀往前下，手肘彎起來，前臂和腳掌舉到嘴巴前面（前臂畫在頭的前面）
+        _groom_arm(p, body, info["head_tr"], t, "upper")
     else:
         _sit_leg(p, "leg_front", body, LEG_FRONT_HIP_X, 0.0, ground)
     if SIT_FILL_ON_TOP:                           # 墊色（原圖的毛）蓋在腳的最上面：腳和轉過的身體接得比較順
         _draw(p, "fill_front", body)
     p.restore()
+    if SIT_DROP:                                  # 往下坐：屁股、後腳被地面切掉的地方補描邊
+        _ground_cut(p, ("body",), body, ground)
     _head(p, rig, info["head_tr"])
+    if pose == "groom":
+        _groom_arm(p, body, info["head_tr"], t, "fore")
+        if getattr(rig, "tongue", False):         # 舌頭蓋在腳掌上：看起來在舔手
+            _tongue(p, info["head_tr"])
+
+
+def _far_front(p, k, body, ext):
+    """遠側前腳。參考圖的遠側前腳是抬起來彎著的（走路中間的一步），直接拿來用走路會一拐一拐；
+    FFAR_FROM_FRONT = (往前移多少, 腳掌高多少)：改用近側前腳（直的）暗一點、往前移一點、腳掌高一點，畫在身體後面"""
+    if FFAR_FROM_FRONT:
+        dx, up = FFAR_FROM_FRONT
+        _bend(p, "leg_front", k, HIP_Y, QTransform.fromTranslate(dx, -up) * body, ext=ext, dark=True)
+    else:
+        _bend(p, "leg_ffar", k, HIP_FAR_Y, body, ext=ext)
+
+
+def _rump_round(p, body, tail_tr):
+    """SLEEP_RUMP = (背上的點 bx, by, 尾巴上緣的點 tx, ty, 弧線往外凸的控制點 cx, cy)：
+    背（身體座標）和尾巴上緣（尾巴圖的座標）之間用一條圓弧接起來，弧線裡面用身體的毛填滿"""
+    bx, by, tx, ty, cx, cy = SLEEP_RUMP
+    inv = body.inverted()[0]
+    t = inv.map(tail_tr.map(QPointF(tx, ty)))           # 尾巴上緣那一點換成身體座標
+    a, b, c = QPointF(bx, by), t, QPointF(cx, cy)
+    curve = QPainterPath()
+    curve.moveTo(a)
+    curve.quadTo(c, b)
+    region = QPainterPath(curve)
+    region.lineTo(QPointF(b.x() + 30, b.y() - 4))       # 往身體裡面收回去（範圍大一點，原本的尖角和線頭都蓋掉）
+    region.lineTo(QPointF((a.x() + b.x()) / 2 + 34, (a.y() + b.y()) / 2 + 30))
+    region.lineTo(QPointF(a.x() + 6, a.y() + 30))
+    region.closeSubpath()
+    p.save()
+    p.setTransform(body, True)
+    p.save()
+    p.setClipPath(region, Qt.IntersectClip)
+    _draw(p, "body", QTransform.fromTranslate(-46, -6))   # 拿旁邊（往背裡面一點）的毛來填（離切口遠一點，才不會連描邊一起抄過來）
+    p.restore()
+    p.setPen(_pen(LINE_W))
+    p.setBrush(Qt.NoBrush)
+    p.drawPath(curve)
+    p.restore()
+
+
+def _bottom_profile(key):
+    """這張圖每一欄最下面那個不透明的點（參考圖座標），算「放到地上」要往下移多少用"""
+    k = ("bottom", _cur, key)
+    if k not in _imgs:
+        x0, y0, img = _img(key)
+        pts = []
+        for x in range(0, img.width(), 3):
+            for y in range(img.height() - 1, -1, -1):
+                if img.pixelColor(x, y).alpha() > 200:
+                    pts.append((x0 + x, y0 + y))
+                    break
+        _imgs[k] = pts or [(x0, y0 + img.height())]
+    return _imgs[k]
+
+
+def _row_extent(img, row):
+    """這張圖第 row 列不透明的左右範圍"""
+    row = max(0, min(img.height() - 1, int(row)))
+    xs = [x for x in range(0, img.width(), 2) if img.pixelColor(x, row).alpha() > 128]
+    return (xs[0], xs[-1] + 1) if xs else (0, img.width())
+
+
+def _groom_arm(p, body, head_tr, t, part):
+    """理毛的手：近側前腳拆成上臂（髖～中間）和前臂（中間～腳掌）兩段，各自繞關節轉。
+    上臂：肩膀往前下（GROOM_UPPER_ANG 度），手肘凸出胸口；前臂：從手肘往上，腳掌到嘴巴前面一點（GROOM_PAW）。
+    兩段在手肘的那一頭都修成半圓、補描邊，接起來像彎起來的手肘。前臂畫在頭的前面，腳掌才看得到"""
+    x0, y0, img = _img("leg_front")
+    y_end = y0 + img.height()
+    span = y_end - HIP_Y
+    y_mid = HIP_Y + span * GROOM_SPLIT
+    ex0, ex1 = _row_extent(img, y_mid - y0)
+    w = ex1 - ex0
+    cx = x0 + (ex0 + ex1) / 2
+    shoulder = body.map(QPointF(LEG_FRONT_HIP_X, HIP_Y))
+    bob = math.sin(t * 9)
+    mouth = head_tr.map(QPointF(*MOUTH))
+    target = QPointF(mouth.x() + GROOM_PAW[0], mouth.y() + GROOM_PAW[1] + 4 * bob)
+    # 兩節手臂的 IK：肩膀 → 手肘 → 腳掌尖；手肘往前凸（GROOM_UPPER_ANG 只在搆不到時決定往哪個方向伸）
+    L1, L2 = y_mid - HIP_Y, y_end - y_mid
+    vx, vy = target.x() - shoulder.x(), target.y() - shoulder.y()
+    d = max(1.0, math.hypot(vx, vy))
+    grow = max(1.0, min(1.35, d / (L1 + L2) * 1.02))     # 搆不到就把兩節都拉長一點（最多 35%）
+    L1g, L2g = L1 * grow, L2 * grow
+    base = math.atan2(vy, vx)
+    c = max(-1.0, min(1.0, (L1g * L1g + d * d - L2g * L2g) / (2 * L1g * d)))
+    a1 = base + math.acos(c)                              # 手肘往前凸的那個解（畫面上順時針那邊）
+    elbow = QPointF(shoulder.x() + math.cos(a1) * L1g, shoulder.y() + math.sin(a1) * L1g)
+    up_ang = math.degrees(math.atan2(elbow.x() - shoulder.x(), elbow.y() - shoulder.y()))
+    ink = _pen(LINE_W)
+    if part == "upper":
+        tr = QTransform()
+        tr.translate(shoulder.x(), shoulder.y())
+        tr.rotate(-up_ang)
+        tr.scale(1.0, grow)
+        tr.translate(-LEG_FRONT_HIP_X, -HIP_Y)
+        clip = QPainterPath()
+        clip.addRect(QRectF(x0 - 50, y0 - 50, img.width() + 100, y_mid - y0 + 50))
+        clip.addEllipse(QPointF(cx, y_mid), w / 2, w / 2)
+        clip.setFillRule(Qt.WindingFill)          # 長方形和半圓重疊的地方不能變成洞
+        p.save()
+        p.setTransform(tr, True)
+        p.setClipPath(clip, Qt.IntersectClip)
+        p.drawImage(QPointF(x0, y0), img)
+        p.restore()
+        return
+    # 前臂：圖的 (cx, y_mid) → 手肘、(cx, y_end) → 腳掌尖
+    dx, dy = target.x() - elbow.x(), target.y() - elbow.y()
+    dist = max(1.0, math.hypot(dx, dy))
+    ang = math.degrees(math.atan2(dx, dy))               # 0 = 正下方
+    k = max(0.7, min(1.4, dist / max(1.0, y_end - y_mid)))
+    tr = QTransform()
+    tr.translate(elbow.x(), elbow.y())
+    tr.rotate(-ang)
+    tr.scale(1.0, k)
+    tr.translate(-cx, -y_mid)
+    clip = QPainterPath()
+    clip.addRect(QRectF(x0 - 50, y_mid, img.width() + 100, y_end - y_mid + 50))
+    clip.addEllipse(QPointF(cx, y_mid), w / 2, w / 2)
+    clip.setFillRule(Qt.WindingFill)              # 長方形和半圓重疊的地方不能變成洞（預設的奇偶規則會挖空）
+    p.save()
+    p.setRenderHint(QPainter.SmoothPixmapTransform, True)
+    p.setTransform(tr, True)
+    p.setClipPath(clip, Qt.IntersectClip)
+    p.drawImage(QPointF(x0, y0), img)
+    p.restore()
+    # 手肘外側的輪廓：上臂、前臂兩個方向的反方向那半圈（內側是彎起來的地方，不畫線）
+    ux, uy = shoulder.x() - elbow.x(), shoulder.y() - elbow.y()
+    fx, fy = dx, dy
+    nu, nf = max(1e-6, math.hypot(ux, uy)), max(1e-6, math.hypot(fx, fy))
+    ox, oy = -(ux / nu + fx / nf), -(uy / nu + fy / nf)
+    if math.hypot(ox, oy) > 1e-3:
+        mid = math.degrees(math.atan2(-oy, ox))
+        r = w / 2
+        p.save()
+        p.setPen(ink)
+        p.setBrush(Qt.NoBrush)
+        p.drawArc(QRectF(elbow.x() - r, elbow.y() - r, 2 * r, 2 * r), int((mid - 80) * 16), int(160 * 16))
+        p.restore()
+
+
+def _tongue(p, head_tr):
+    mx, my = MOUTH
+    p.save()
+    p.setTransform(head_tr, True)
+    p.setPen(_pen(2.6))
+    p.setBrush(QColor("#ef8a9c"))
+    p.drawEllipse(QPointF(mx + 4, my + 9), 5.5, 7)
+    p.restore()
+
+
+def _ground_cut(p, keys, tr, ground):
+    """身體被地面切掉的地方（任何角度）：沿著地面找出有毛的那幾段，補上描邊"""
+    inv, ok = tr.inverted()
+    if not ok:
+        return
+    imgs = [_img(k) for k in keys]
+    x = -200.0
+    runs, cur = [], None
+    while x < 1400.0:
+        q = inv.map(QPointF(x, ground - 2.0))
+        hit = False
+        for x0, y0, img in imgs:
+            ix, iy = int(q.x() - x0), int(q.y() - y0)
+            if 0 <= ix < img.width() and 0 <= iy < img.height() and img.pixelColor(ix, iy).alpha() > 160:
+                hit = True
+                break
+        if hit and cur is None:
+            cur = [x, x]
+        elif hit:
+            cur[1] = x
+        elif cur is not None:
+            runs.append(cur)
+            cur = None
+        x += 2.0
+    if cur is not None:
+        runs.append(cur)
+    p.setPen(_pen(LINE_W * 1.1))
+    for a, b in runs:
+        if b - a > 8:
+            p.drawLine(QPointF(a + 3, ground - 1.2), QPointF(b - 3, ground - 1.2))
+
+
+def _sit_thigh(p, body):
+    """坐著時屁股上那一圈大腿的弧線（SIT_THIGH：參考圖座標的橢圓 cx, cy, rx, ry, 起始角, 弧長），看起來後腳是收著坐下的"""
+    if not SIT_THIGH:
+        return
+    cx, cy, rx, ry, a0, span = SIT_THIGH
+    p.save()
+    p.setTransform(body, True)
+    p.setPen(_pen(LINE_W))
+    p.setBrush(Qt.NoBrush)
+    p.drawArc(QRectF(cx - rx, cy - ry, rx * 2, ry * 2), int(a0 * 16), int(span * 16))
+    p.restore()
+
+
+def _sit_gap_fill(p, tr, ground):
+    """SIT_GAP_FILL = (x0, x1, y0, y1, sx, sy)：參考圖座標（跟著 tr）兩隻後腳中間、肚子下面那一小塊縫（x0～x1、y0～y1），
+    填上身體側面 (sx, sy) 附近的毛；下緣補一條微微往下彎的描邊（兩端藏在兩隻腳後面）"""
+    x0, x1, y0, y1, sx, sy = SIT_GAP_FILL
+    edge = QPainterPath()
+    edge.moveTo(x0, y1)
+    edge.quadTo((x0 + x1) / 2, y1 + (y1 - y0) * 0.35, x1, y1)
+    region = QPainterPath()
+    region.moveTo(x0, y0)
+    region.lineTo(x1, y0)
+    region.lineTo(x1, y1)
+    region.quadTo((x0 + x1) / 2, y1 + (y1 - y0) * 0.35, x0, y1)
+    region.closeSubpath()
+    p.save()
+    p.setTransform(tr, True)
+    p.save()
+    p.setClipPath(region, Qt.IntersectClip)
+    _draw(p, "body", QTransform.fromTranslate((x0 + x1) / 2 - sx, y0 - sy))
+    p.restore()
+    p.setPen(_pen(LINE_W))
+    p.setBrush(Qt.NoBrush)
+    p.drawPath(edge)
+    p.restore()
+
+
+def _sit_hind(p, body, ground):
+    """坐著時看得到的後腳：近側後腳整隻直立、腳掌踩在地上，放在屁股前面一點（SIT_HIND_DX），
+    畫在身體下面，所以只露出肚子下面的小腿和腳掌（腳的上緣切口藏在身體後面）"""
+    if SIT_HIND_DX is None:
+        return
+    x0, y0, img = _img("leg_back")
+    hp = body.map(QPointF(LEG_BACK_HIP_X + SIT_HIND_DX, HIP_Y))
+    tr = QTransform.fromTranslate(hp.x() - LEG_BACK_HIP_X, ground + 2 - SIT_HIND_UP - (y0 + img.height()))
+    _draw_hind(p, tr, dark=True)
+
+
+def _draw_hind(p, tr, dark=False):
+    """畫在身體後面的後腳：腳前緣往肚子斜上去的那段線不要（露在兩隻腳中間會變成一條浮著的短線）。
+    dark：遠側的腳，暗一點（跟遠側前腳一樣）"""
+    p.save()
+    p.setTransform(tr, True)
+    p.setClipRect(QRectF(-2000, -2000, LEG_BACK_HIP_X + 40 + 2000, 5000), Qt.IntersectClip)
+    p.setTransform(tr.inverted()[0], True)
+    _draw(p, "leg_back@dark" if dark else "leg_back", tr)
+    p.restore()
 
 
 def _sit_leg(p, key, body, hip_x, dx, ground, hip_y=None, skip=None):
@@ -315,12 +680,48 @@ def _sit_leg(p, key, body, hip_x, dx, ground, hip_y=None, skip=None):
     _draw(p, key, tr)
 
 
+def _hash01(n, seed):
+    """固定的「隨機數」0~1（同一隻貓、同一段時間永遠一樣，畫面才不會跳）"""
+    x = math.sin(n * 12.9898 + seed * 78.233) * 43758.5453
+    return x - math.floor(x)
+
+
+def _smooth(k):
+    k = max(0.0, min(1.0, k))
+    return k * k * (3 - 2 * k)
+
+
+TILT_CYCLE = 8.0                       # 每 8 秒有一次機會歪頭
+
+
+def head_tilt(t, seed=0):
+    """坐著時歪頭的角度（度）：大部分時間 0；每一段時間有 6 成機會歪一下——
+    慢慢歪過去（0.5 秒）、停一下（1.2～2.4 秒）、再慢慢擺正（0.6 秒）。歪多少（8～14 度）、什麼時候歪都不一定"""
+    n = math.floor(t / TILT_CYCLE)
+    u = t - n * TILT_CYCLE
+    if _hash01(n, seed) > 0.6:
+        return 0.0
+    start = 1.0 + 3.0 * _hash01(n + 0.31, seed)
+    hold = 1.2 + 1.2 * _hash01(n + 0.57, seed)
+    size = -(8.0 + 6.0 * _hash01(n + 0.77, seed))      # 往上、往後歪（好奇地看）；往下歪會讓後腦勺跟身體分開，不用
+    a, b, c = start + 0.5, start + 0.5 + hold, start + 1.1 + hold
+    if u < start or u > c:
+        return 0.0
+    if u < a:
+        k = _smooth((u - start) / 0.5)
+    elif u < b:
+        k = 1.0 + 0.04 * math.sin((u - a) * 5.0)       # 歪著的時候輕輕晃一點點
+    else:
+        k = 1.0 - _smooth((u - b) / 0.6)
+    return size * k
+
+
 def _sit_head(info, pose, rig):
     """坐著時頭的位置：跟著身體的脖子，角度轉回來（理毛往下看、打哈欠往上仰）"""
     t = info.get("t", 0.0)
-    body = _rot(*SIT_PIVOT, SIT_TILT)
+    body = _rot(*SIT_PIVOT, SIT_TILT) * QTransform.fromTranslate(0, SIT_DROP)
     n = body.map(QPointF(*NECK))
-    ang = SIT_TILT * 0.55 + 4.0 * math.sin(t * 0.8)     # 頭只轉回來一半多（脖子的接縫比較小），微微往上看
+    ang = SIT_HEAD_UP + head_tilt(t, info.get("seed", 0)) + 0.8 * math.sin(t * 1.3)   # 平常頭擺正（呼吸時微微動），偶爾歪一下頭
     dx = 0.0
     if pose == "groom":
         ang = SIT_TILT * 0.3
@@ -328,10 +729,13 @@ def _sit_head(info, pose, rig):
         ang = SIT_TILT * 0.55 - 10.0 * getattr(rig, "mouth_amt", 0.0)
     elif pose == "lick":
         ang, dx = SIT_TILT * 0.35, 12.0 + 4 * math.sin(t * 7)
+    # 頭轉動的軸：繞後頸（擺正、歪頭時後腦勺那邊才不會跟身體分開）
+    piv = SIT_HEAD_PIV or NECK
+    pv = body.map(QPointF(*piv))
     tr = QTransform()
-    tr.translate(n.x() + dx, n.y())
+    tr.translate(pv.x() + dx, pv.y())
     tr.rotate(ang)
-    tr.translate(-NECK[0], -NECK[1])
+    tr.translate(-piv[0], -piv[1])
     return tr
 
 
@@ -346,30 +750,74 @@ def _sleep(p, rig, info):
     body.scale(1.0, breath)
     body.translate(0, -ground)
     body.translate(10, drop)
+    low_mode = not info.get("nest")
+    if low_mode and SLEEP_LOW[0]:                 # 不在貓窩裡：整隻繞屁股往前趴低一點（胸口、頭跟著低下來，身體跟頭還是接在一起）
+        rp = body.map(QPointF(TAIL_PIVOT[0], AY - drop))
+        body = body * QTransform.fromTranslate(-rp.x(), -rp.y()) * QTransform().rotate(SLEEP_LOW[0]) * QTransform.fromTranslate(rp.x(), rp.y())
     p.save()
     p.setClipRect(QRectF(-2000, -2000, 5000, ground + 2000))
-    _draw(p, "tail", _rot(*TAIL_PIVOT, -78) * body)
+    tail_tr = _rot(*TAIL_PIVOT, SLEEP_TAIL_ANG) * body
+    if low_mode and SLEEP_LOW_TAIL:               # 不在貓窩：尾巴繞尾巴根的上緣再往下轉，貼到地上（根部上緣不動，才不會從背上翹出一角）
+        a, px, py = SLEEP_LOW_TAIL
+        tail_tr = _rot(px, py, a) * tail_tr
+        keep = QPainterPath()                     # 尾巴根上緣轉了之後會從背上凸出一個尖角：根部上面那一小塊不畫
+        keep.addRect(QRectF(-2000, -2000, 5000, 5000))
+        cut = QPainterPath()
+        cut.addRect(QRectF(px - 70, py - 100, 130, 98))
+        p.save()
+        p.setTransform(body, True)
+        p.setClipPath(keep.subtracted(cut), Qt.IntersectClip)
+        p.setTransform(body.inverted()[0], True)
+        _draw(p, "tail", tail_tr)
+        p.restore()
+    else:
+        _draw(p, "tail", tail_tr)
     head = QTransform()
     n = body.map(QPointF(*NECK))
-    head.translate(n.x() - 2, n.y() + 8)
-    head.rotate(6)
+    head.translate(n.x() + SLEEP_HEAD[0], n.y() + SLEEP_HEAD[1])
+    head.rotate(SLEEP_HEAD[2])
     head.translate(-NECK[0], -NECK[1])
+    if low_mode and SLEEP_LOW[1]:                 # 再繞後頸（頭的後緣跟背交會的地方）把頭往下低一點，最多 SLEEP_LOW[1] 度，下巴貼地就停
+        pv = head.map(QPointF(*(SIT_HEAD_PIV or NECK)))
+        prof = _bottom_profile("head")
+        goal = ground - 1.0 + SLEEP_LOW_EXTRA
+
+        def turned(a):
+            return head * QTransform.fromTranslate(-pv.x(), -pv.y()) * QTransform().rotate(a) * QTransform.fromTranslate(pv.x(), pv.y())
+
+        ang = 0.0
+        while ang < SLEEP_LOW[1] and max(turned(ang).map(QPointF(x, y)).y() for x, y in prof) < goal:
+            ang += 1.0
+        head = turned(ang)
     _neck(p, head, body)
     _draw(p, "body", body)
     _draw(p, "fill_back", body)
     _draw(p, "fill_front", body)
     _draw(p, "leg_back", body)
     _draw(p, "leg_front", body)
+    if low_mode and SLEEP_LOW_TAIL and SLEEP_RUMP:  # 尾巴根跟背交會的尖角修成圓弧
+        _rump_round(p, body, tail_tr)
     p.restore()
-    _ground_line(p, "body", body, ground - drop, ground)
-    _head(p, rig, head)
+    if low_mode and SLEEP_LOW[0]:
+        _ground_cut(p, ("body", "fill_back", "fill_front", "leg_back", "leg_front"), body, ground)
+    else:
+        _ground_line(p, "body", body, ground - drop, ground)
+    if low_mode:  # 頭再往下（下巴的長毛埋到地面下）：頭也裁在地面，補地面描邊
+        p.save()
+        p.setClipRect(QRectF(-2000, -2000, 5000, ground + 2000))
+        _head(p, rig, head)
+        p.restore()
+        _ground_cut(p, ("head",), head, ground)
+    else:
+        _head(p, rig, head)
 
 
 def _stretch(p, rig, info, k):
     """伸懶腰（k 0~1）：繞前腳掌往前壓（胸口低、屁股翹高），後腳拉長撐地，前腳往前伸，頭跟著低下去"""
     t = info.get("t", 0.0)
     tilt = 18.0 * k
-    body = _rot(*STRETCH_PIVOT, tilt)
+    ext = LEG_EXT * (1 - k)                              # 長腿品種：伸到底時身體壓低，腳不用拉長
+    body = QTransform.fromTranslate(0, -ext) * _rot(*STRETCH_PIVOT, tilt)
     ground = AY
     p.save()
     p.setClipRect(QRectF(-2000, -2000, 5000, ground + 2000 + 2))
@@ -383,12 +831,12 @@ def _stretch(p, rig, info, k):
         _sit_leg(p, key, body, hip_x, 0.0, ground, HIP_FAR_Y)
     head = _rot(*NECK, -tilt * 0.4) * body
     _neck(p, head, body)
-    _bend(p, "leg_ffar", _k(-40 * k, 1.0, 0.9), HIP_FAR_Y, body)
+    _far_front(p, _k(-40 * k, 1.0, 0.9), body, ext)
     _draw(p, "body", body)
     _draw(p, "fill_back", body)
     _draw(p, "fill_front", body)
     _sit_leg(p, "leg_back", body, LEG_BACK_HIP_X, 0.0, ground)
-    _bend(p, "leg_front", _k(-50 * k, 1.0, 1.1), HIP_Y, body)
+    _bend(p, "leg_front", _k(-50 * k, 1.0, 1.1), HIP_Y, body, ext=ext)
     p.restore()
     _head(p, rig, head)
 
@@ -397,7 +845,7 @@ def _crouch(p, rig, info):
     """準備撲：身體壓低（腳縮起來）、頭低低的"""
     drop = 14.0
     body = QTransform()
-    body.translate(0, drop)
+    body.translate(0, drop + LEG_EXT)                   # 長腿品種：身體壓到一樣低，多出來的腳藏在地面下
     info2 = dict(info)
     info2["body_tr"] = body
     info2["angles"] = (0, 0, 0, 0)
@@ -444,11 +892,12 @@ def _side_head(p, rig, info):
     _head(p, rig, tr)
 
 
-def paint(p: QPainter, rig, ground_y):
+def paint(p: QPainter, rig, ground_y, colors=None):
     """把布偶貓畫在畫布上（p 已經縮放、翻轉、旋轉好）。這個姿勢做不到就回傳 False（改用向量畫法）"""
     info = getattr(rig, "rag", None)
     if not info or not _use(info.get("breed", "ragdoll")):
         return False
+    set_colors(colors)
     if info.get("pose", "stand") not in POSES or not available():
         return False
     pose = info.get("pose", "stand")
@@ -501,7 +950,7 @@ def _front_head(p, rig, info):
         rx, ry = F_EYE_R
         for ex, ey in F_EYES:
             p.setPen(Qt.NoPen)
-            p.setBrush(F_MASK)
+            p.setBrush(_c(F_MASK))
             p.drawEllipse(QPointF(ex, ey), rx, ry)
             p.setPen(_pen(rx * 0.28))
             p.setBrush(Qt.NoBrush)
@@ -516,15 +965,34 @@ def _front_head(p, rig, info):
     p.restore()
 
 
-def paint_overlay(p: QPainter, rig):
+def paint_overlay(p: QPainter, rig, colors=None):
     """向量身體畫好之後再蓋上去的部分（站起來時的頭）"""
     info = getattr(rig, "rag", None) or {}
     if not _use(info.get("breed", "ragdoll")) or not available():
         return
+    set_colors(colors)
+    clip = getattr(rig, "cs_face", False) and rig.head
+    if clip:                                     # 穿造型衣：頭只露出帽子臉洞裡的部分（臉頰毛、耳朵不要跑到衣服外面）
+        hx, hy, r = rig.head
+        p.save()
+        if getattr(rig, "head_rot", None):
+            px, py, ang = rig.head_rot
+            p.translate(px, py)
+            p.rotate(ang)
+            p.translate(-px, -py)
+        cp = QPainterPath()
+        cp.addEllipse(QPointF(hx, hy + r * 0.08), r * 1.04, r * 0.96)
+        p.setClipPath(cp, Qt.IntersectClip)
+        if getattr(rig, "head_rot", None):
+            p.translate(px, py)
+            p.rotate(-ang)
+            p.translate(-px, -py)
     if info.get("pose") == "standup_side":
         _side_head(p, rig, info)
     elif info.get("pose") in ("standup", "belly_side"):
         _front_head(p, rig, info)
+    if clip:
+        p.restore()
 
 
 # ---------------------------------------------------------------- 每個品種的設定（零件圖、座標）
@@ -537,9 +1005,9 @@ BREED_CONFIG = {
         S=0.225, AX=290.0, AY=325.0, CX=68.0, HIP_Y=262.0, HIP_FAR_Y=288.0,
         TAIL_PIVOT=(155.0, 205.0), NECK=(405.0, 215.0),
         EYES=((382.0, 147.0), (450.0, 147.0)), EYE_R=(21.0, 25.0), MOUTH=(418.0, 183.0),
-        MASK=QColor("#7d6c62"), INK=QColor("#25241f"), CREAM=QColor("#f9f4ea"), LINE_W=4.6,
+        MASK=QColor("#7d6c62"), INK=QColor("#282420"), CREAM=QColor("#f9f4ea"), LINE_W=3.5,
         SIT_TILT=-30.0, SIT_PIVOT=(205.0, 322.0),
-        LEG_FRONT_HIP_X=335.0, SIT_LEG_SKIP=0.0, SIT_FILL_ON_TOP=False, LEG_BACK_HIP_X=200.0, BFAR_HIP_X=255.0, SIT_FAR_DX=26.0,
+        LEG_FRONT_HIP_X=335.0, SIT_LEG_SKIP=0.0, SIT_FILL_ON_TOP=False, LEG_EXT=22.0, LEG_BACK_HIP_X=200.0, BFAR_HIP_X=255.0, SIT_FAR_DX=26.0,
         STRETCH_PIVOT=(360.0, 300.0), SLEEP_DROP=52.0,
         SIDE_HEAD_C=(418.0, 168.0), SIDE_HEAD_K=1.05,
         POSE_DX={"sit": 8.0, "groom": 8.0, "yawn": 8.0, "lick": 8.0, "sleep": -4.0},
@@ -547,6 +1015,12 @@ BREED_CONFIG = {
         FRONT={"type": ("f_type", 582.0, 590.0)},
         BOX_RIM=(1755.0, 440.0), F_HEAD_C=(171.0, 300.0), F_HEAD_W=255.0,
         F_EYES=((116.0, 304.0), (226.0, 304.0)), F_EYE_R=(33.0, 36.0), F_MASK=QColor("#7d6c62"),
+        # 換顏色：原圖的底色／花紋色（漸層兩端）、品種預設色、眼睛的色相範圍、不換色的地方（鍵盤）
+        RECOLOR=dict(src_main="#f8f3e8", src_pat="#7b6c61", default=("#f9f4ea", "#8e7f74", "#4aa6ec"),
+                     eye_hue=(0.5, 0.66), sat_max=0.26, keep_light=None,
+                     protect={"f_type": [(408, 498, 756, 600)]}),
+        OUTLINE_W=0.8,                     # 站起來時向量身體的輪廓粗細（跟頭上的線一樣）
+        SIT_HEAD_PIV=(340.0, 200.0), SIT_TAIL_ANG=-62.0, SIT_DROP=0.0, SLEEP_HEAD=(-2.0, 8.0, 6.0), SLEEP_TAIL_ANG=-78.0, SLEEP_LOW_EXTRA=0.0, SLEEP_LOW=(9.0, 5.0), SLEEP_LOW_TAIL=None, SLEEP_RUMP=None, SIT_HIND_DX=100.0, SIT_GAP_FILL=None, SIT_HIND_UP=6.0, GROOM_SPLIT=0.5, GROOM_UPPER_ANG=35.0, GROOM_PAW=(14.0, 22.0), FFAR_FROM_FRONT=(32.0, 5.0), SIT_THIGH=None,
     ),
 }
 
@@ -569,5 +1043,9 @@ def has(breed):
 
 try:                                   # 其他品種的設定（有零件圖才載入）
     import coon_sprite_cfg             # noqa: F401
+except Exception:                      # noqa: BLE001
+    pass
+try:
+    import exotic_sprite_cfg           # noqa: F401
 except Exception:                      # noqa: BLE001
     pass
