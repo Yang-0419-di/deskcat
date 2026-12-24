@@ -6,6 +6,8 @@ notice_board.py — 更新公告布告欄
 右鍵貓咪 →「🔄 檢查更新」→「📋 這一版更新了什麼」也可以再打開。
 
 sections = [(版本標籤, [項目, ...]), ...]（新的在前面；跳過好幾版時會有好幾段）
+布告欄固定大小：最新那一版展開，之前的版本只列版本號（點一下展開／收起）；內容超過便條紙就用滾輪捲動
+（右邊有捲軸，也可以拖）。
 """
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import (QColor, QFont, QFontMetrics, QLinearGradient, QPainter, QPainterPath, QPen,
@@ -16,6 +18,7 @@ W = 440                 # 布告欄寬
 TOP = 96                # 上面留給貓咪坐的空間
 FRAME = 16              # 木框寬
 PAD = 22                # 便條紙裡的留白
+VIEW_H = 300            # 便條紙上放項目的那一塊高度（固定；超過就捲動）
 FONT_FAMILY = "Microsoft JhengHei UI"
 
 
@@ -52,6 +55,9 @@ class NoticeBoard(QWidget):
         self.look = look
         self.drag = None
         self.hover_btn = False
+        self.opened = {0}                                       # 展開的版本（一開始只有最新那一版）
+        self.scroll = 0.0
+        self.sb_drag = None                                     # 正在拖捲軸：(按下時的 y, 按下時的 scroll)
         self.setMouseTracking(True)
         self._layout()
         scr = QGuiApplication.primaryScreen().availableGeometry()
@@ -59,31 +65,55 @@ class NoticeBoard(QWidget):
 
     # ---------------------------------------------------------------- 排版
     def _layout(self):
-        tw = W - 2 * FRAME - 2 * 14 - 2 * PAD - 26          # 項目文字可以用的寬度（扣掉肉球）
+        tw = W - 2 * FRAME - 2 * 14 - 2 * PAD - 26 - 10     # 項目文字可以用的寬度（扣掉肉球、捲軸）
         self.f_item = _font(15)
         self.f_ver = _font(15, True)
-        fm = QFontMetrics(self.f_item)
-        y = 0
-        self.rows = []                                         # (種類, 文字, y, 高)
-        for i, (tag, items) in enumerate(self.sections):
-            if len(self.sections) > 1:
-                self.rows.append(("ver", tag, y, 26))
-                y += 28
-            for it in items:
-                h = fm.boundingRect(0, 0, tw, 2000, Qt.TextWordWrap, it).height()
-                self.rows.append(("item", it, y, h))
-                y += h + 10
-            if i < len(self.sections) - 1:
-                y += 8
         self.text_w = tw
-        self.body_h = y
-        paper_h = 92 + self.body_h + 70
+        paper_h = 92 + VIEW_H + 70
         self.paper = QRectF(FRAME + 14, TOP + FRAME + 14, W - 2 * FRAME - 28, paper_h)
         H = TOP + FRAME * 2 + 28 + paper_h + 12
         self.board = QRectF(4, TOP, W - 8, H - TOP - 8)
+        self.view = QRectF(self.paper.left() + PAD - 6, self.paper.top() + 88, self.paper.width() - 2 * PAD + 12, VIEW_H)
         self.btn = QRectF(self.paper.center().x() - 64, self.paper.bottom() - 52, 128, 36)
         self.close_r = QRectF(self.board.right() - 34, self.board.top() + 6, 24, 24)
         self.setFixedSize(W, int(H))
+        self._rows()
+
+    def _rows(self):
+        """依展開的版本重排項目（y 從 0 開始，畫的時候減掉捲動量）"""
+        fm = QFontMetrics(self.f_item)
+        y = 4
+        self.rows = []                                         # (種類, 文字, y, 高, 第幾版)
+        many = len(self.sections) > 1
+        for i, (tag, items) in enumerate(self.sections):
+            if many:
+                self.rows.append(("ver", tag, y, 26, i))
+                y += 30
+                if i not in self.opened:
+                    continue
+            for it in items:
+                h = fm.boundingRect(0, 0, self.text_w, 2000, Qt.TextWordWrap, it).height()
+                self.rows.append(("item", it, y, h, i))
+                y += h + 10
+            if many:
+                y += 6
+        self.body_h = y
+        self._clamp()
+
+    def _max_scroll(self):
+        return max(0.0, self.body_h - VIEW_H)
+
+    def _clamp(self):
+        self.scroll = max(0.0, min(self._max_scroll(), self.scroll))
+
+    def _thumb(self):
+        """捲軸（軌道, 滑塊）；不用捲動時回傳 None"""
+        if self._max_scroll() <= 0:
+            return None
+        track = QRectF(self.view.right() - 6, self.view.top() + 2, 6, VIEW_H - 4)
+        h = max(28.0, track.height() * VIEW_H / self.body_h)
+        y = track.top() + (track.height() - h) * self.scroll / self._max_scroll()
+        return track, QRectF(track.left(), y, track.width(), h)
 
     # ---------------------------------------------------------------- 畫
     def paintEvent(self, e):
@@ -146,18 +176,51 @@ class NoticeBoard(QWidget):
         p.setPen(QColor("#a0705a"))
         sub = ("%s → %s" % (self.from_ver, self.title_ver)) if self.from_ver else self.title_ver
         p.drawText(QRectF(pr.left(), pr.top() + 52, pr.width(), 22), Qt.AlignHCenter, "桌面貓咪 " + sub)
-        # 項目
-        x0, y0 = pr.left() + PAD, pr.top() + 92
-        for kind, text, y, h in self.rows:
+        # 項目（只畫在固定的那一塊裡面，超過的捲動）
+        x0 = pr.left() + PAD
+        p.save()
+        p.setClipRect(self.view)
+        for kind, text, y, h, i in self.rows:
+            yy = self.view.top() + y - self.scroll
+            if yy + h < self.view.top() - 4 or yy > self.view.bottom() + 4:
+                continue
             if kind == "ver":
+                op = i in self.opened
+                p.setPen(Qt.NoPen)
+                p.setBrush(QColor(255, 222, 232, 170 if op else 110))
+                p.drawRoundedRect(QRectF(x0 - 4, yy, self.text_w + 34, h), 8, 8)
                 p.setFont(self.f_ver)
                 p.setPen(QColor("#d0587e"))
-                p.drawText(QRectF(x0, y0 + y, self.text_w + 26, h), Qt.AlignVCenter, "✦ " + text)
+                p.drawText(QRectF(x0 + 4, yy, self.text_w + 26, h), Qt.AlignVCenter,
+                           ("▾ " if op else "▸ ") + text)
+                if not op:
+                    p.setFont(_font(12))
+                    p.setPen(QColor("#b48a96"))
+                    p.drawText(QRectF(x0, yy, self.text_w + 24, h), Qt.AlignVCenter | Qt.AlignRight, "點一下展開")
                 continue
-            self._paw(p, x0 + 8, y0 + y + 10)
+            self._paw(p, x0 + 8, yy + 10)
             p.setFont(self.f_item)
             p.setPen(QColor("#4a3a33"))
-            p.drawText(QRectF(x0 + 26, y0 + y, self.text_w, h + 4), Qt.TextWordWrap, text)
+            p.drawText(QRectF(x0 + 26, yy, self.text_w, h + 4), Qt.TextWordWrap, text)
+        p.restore()
+        if self.scroll > 0.5:                                  # 上下還有內容：淡淡的漸層提示
+            g2 = QLinearGradient(0, self.view.top(), 0, self.view.top() + 16)
+            g2.setColorAt(0, QColor(255, 250, 240, 230))
+            g2.setColorAt(1, QColor(255, 250, 240, 0))
+            p.fillRect(QRectF(self.view.left(), self.view.top(), self.view.width() - 8, 16), g2)
+        if self.scroll < self._max_scroll() - 0.5:
+            g2 = QLinearGradient(0, self.view.bottom() - 18, 0, self.view.bottom())
+            g2.setColorAt(0, QColor(255, 250, 240, 0))
+            g2.setColorAt(1, QColor(255, 250, 240, 235))
+            p.fillRect(QRectF(self.view.left(), self.view.bottom() - 18, self.view.width() - 8, 18), g2)
+        th = self._thumb()
+        if th:
+            track, thumb = th
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(201, 177, 138, 70))
+            p.drawRoundedRect(track, 3, 3)
+            p.setBrush(QColor("#e89ab3") if self.sb_drag else QColor("#f2b3c7"))
+            p.drawRoundedRect(thumb, 3, 3)
         # 按鈕
         p.setPen(QPen(QColor("#b4506f"), 1.6))
         p.setBrush(QColor("#ff9fbd") if self.hover_btn else QColor("#ffb7cc"))
@@ -222,27 +285,77 @@ class NoticeBoard(QWidget):
         # 按鈕在稍微轉了 -1.2° 的紙上，誤差很小，直接用沒轉的範圍加一點寬容
         return self.btn.adjusted(-4, -4, 4, 4).contains(pos)
 
+    def _ver_at(self, pos):
+        """點到哪一版的版本號那一列（沒點到回傳 None）"""
+        if not self.view.contains(pos):
+            return None
+        for kind, _t, y, h, i in self.rows:
+            yy = self.view.top() + y - self.scroll
+            if kind == "ver" and yy - 2 <= pos.y() <= yy + h + 2:
+                return i
+        return None
+
     def mousePressEvent(self, e):
         pos = e.position()
         if e.button() == Qt.LeftButton:
             if self._hit_btn(pos) or self.close_r.adjusted(-3, -3, 3, 3).contains(pos):
                 self.close()
                 return
+            th = self._thumb()
+            if th and th[0].adjusted(-6, 0, 6, 0).contains(pos):      # 捲軸：點滑塊拖著走，點軌道跳過去
+                track, thumb = th
+                if not thumb.contains(pos):
+                    k = (pos.y() - track.top() - thumb.height() / 2) / max(1.0, track.height() - thumb.height())
+                    self.scroll = k * self._max_scroll()
+                    self._clamp()
+                self.sb_drag = (pos.y(), self.scroll)
+                self.update()
+                return
+            i = self._ver_at(pos)
+            if i is not None:                                 # 點版本號：展開／收起
+                self.opened ^= {i}
+                self._rows()
+                self.update()
+                return
             self.drag = e.globalPosition().toPoint() - self.frameGeometry().topLeft()
 
     def mouseMoveEvent(self, e):
+        if self.sb_drag is not None and e.buttons() & Qt.LeftButton:
+            th = self._thumb()
+            if th:
+                track, thumb = th
+                y0, s0 = self.sb_drag
+                self.scroll = s0 + (e.position().y() - y0) * self._max_scroll() / max(1.0, track.height() - thumb.height())
+                self._clamp()
+                self.update()
+            return
         if self.drag is not None and e.buttons() & Qt.LeftButton:
             self.move(e.globalPosition().toPoint() - self.drag)
         hb = self._hit_btn(e.position())
+        hv = self._ver_at(e.position()) is not None
         if hb != self.hover_btn:
             self.hover_btn = hb
-            self.setCursor(Qt.PointingHandCursor if hb else Qt.ArrowCursor)
             self.update()
+        self.setCursor(Qt.PointingHandCursor if (hb or hv) else Qt.ArrowCursor)
 
     def mouseReleaseEvent(self, e):
         self.drag = None
+        if self.sb_drag is not None:
+            self.sb_drag = None
+            self.update()
+
+    def wheelEvent(self, e):
+        d = e.pixelDelta().y() or e.angleDelta().y() / 120 * 48
+        self.scroll -= d
+        self._clamp()
+        self.update()
 
     def keyPressEvent(self, e):
         if e.key() in (Qt.Key_Escape, Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space):
             self.close()
+        elif e.key() in (Qt.Key_Down, Qt.Key_Up, Qt.Key_PageDown, Qt.Key_PageUp):
+            step = {Qt.Key_Down: 40, Qt.Key_Up: -40, Qt.Key_PageDown: VIEW_H - 30, Qt.Key_PageUp: -(VIEW_H - 30)}[e.key()]
+            self.scroll += step
+            self._clamp()
+            self.update()
 
