@@ -343,8 +343,14 @@ class ToyWindow(QWidget):
                 pl = self.rest_plat()
                 if pl:
                     cx = self.center_x() + self.vx * dt
+                    nb = None
+                    if not (pl["x1"] <= cx <= pl["x2"]):         # 滾到旁邊靠在一起的平台：滾過去（不會掉下去）
+                        nb = next((q for q in self.support_plats() if q["toy"] is not self.rest[0] or q["idx"] != self.rest[1]
+                                   if abs(q["y"] - pl["y"]) <= 3 and q["x1"] <= cx <= q["x2"]), None)
                     if pl["x1"] <= cx <= pl["x2"]:
                         self.rest = (self.rest[0], self.rest[1], (cx - pl["x1"]) / max(1.0, pl["x2"] - pl["x1"]))
+                    elif nb is not None:
+                        self.rest = (nb["toy"], nb["idx"], (cx - nb["x1"]) / max(1.0, nb["x2"] - nb["x1"]))
                     else:
                         self.rest = None
                         self.airborne = True

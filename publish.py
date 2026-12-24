@@ -2,6 +2,7 @@
 publish.py — 把這一版推上 GitHub 並發佈（publish.bat 會呼叫這個檔案）
 
 做的事：
+0. 先關掉正在跑的貓咪（請它存檔後自己關；關不掉再強制結束 DeskCat.exe）。
 1. 檢查電腦上有 Git 和 GitHub CLI（gh），而且 gh 已經登入。
 2. 檢查 dist\\DeskCat.exe 已經打包好、而且比程式碼新（不是的話會問要不要先打包）。
 3. 檢查 version.py 的版本號還沒發佈過。
@@ -12,6 +13,7 @@ publish.py — 把這一版推上 GitHub 並發佈（publish.bat 會呼叫這個
 import os
 import shutil
 import subprocess
+import time
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -60,7 +62,7 @@ def newest_source_time():
     return t
 
 
-ALLOWED = {".py", ".bat", ".md", ".txt", ".gitignore", ".spec", ".json", ".ico"}
+ALLOWED = {".py", ".bat", ".md", ".txt", ".gitignore", ".gitattributes", ".spec", ".json", ".ico"}
 LIMIT_MB = 60          # 程式碼（含布偶貓、緬因貓的零件圖）正常只有十幾 MB；超過這個才是真的混了大東西
 
 
@@ -207,9 +209,34 @@ def build_exe():
     say("打包完成。")
 
 
+def close_running_cats():
+    """發佈前先把正在跑的貓咪關掉（打包會換掉 dist\\DeskCat.exe，跑著會鎖住檔案）：
+    先請它存檔後自己關（新版都有這個機制，位置、狀態都會存好）；關不掉的（舊版、卡住的）再強制結束 DeskCat.exe"""
+    say("先關掉正在跑的貓咪…")
+    closed = False
+    try:
+        from PySide6.QtCore import QCoreApplication
+        _app = QCoreApplication.instance() or QCoreApplication([])        # noqa: F841  本機通道要有 Qt 程式物件
+        import single_instance
+        closed = single_instance.ask_running_to_quit(timeout=8.0)
+    except Exception as e:                                                # noqa: BLE001
+        say("  （沒辦法請貓咪自己關：%s）" % e)
+    r = subprocess.run(["taskkill", "/f", "/im", version.EXE_ASSET], capture_output=True)
+    if r.returncode == 0:
+        closed = True
+    if closed:
+        time.sleep(1.5)                                                   # 等它真的結束、放開檔案
+        say("  已經關掉了。發佈完要再自己打開貓咪。")
+    else:
+        say("  沒有正在跑的貓咪。")
+
+
 def main():
     say("桌面貓咪：發佈到 github.com/" + version.REPO)
     say("")
+    if sys.platform == "win32":
+        close_running_cats()
+        say("")
     # 1. 工具
     if not shutil.which("git"):
         fail("找不到 Git。請先安裝：\n  在命令提示字元輸入  winget install --id Git.Git -e\n"

@@ -457,8 +457,8 @@ class CatWindow(QWidget):
     def x_bounds(self):
         plat = self.app.platform(self.surface) if self.surface else None
         m = MIRROR_X * self.s
-        if plat:
-            return plat["x1"] - m + 14 * self.s, plat["x2"] - m - 14 * self.s
+        if plat:                                        # 平台：整塊（靠在一起的平台連在一起）都可以走
+            return plat.get("gx1", plat["x1"]) - m + 14 * self.s, plat.get("gx2", plat["x2"]) - m - 14 * self.s
         geo = self.screen_geo()
         return geo.left() - 20 * self.s, geo.right() - CANVAS_W * self.s + 20 * self.s
 
@@ -467,7 +467,8 @@ class CatWindow(QWidget):
         if plat.get("toy"):              # 玩具上的平台（貓跳台、紙箱、貓窩…）
             if plat["toy"].kind == "robot":   # 掃地機器人：只坐正中間那一點，多大的貓都坐得上去
                 return True
-            return plat["x2"] - plat["x1"] > 26 * self.s
+            g = self.app.platform(plat["hwnd"]) or plat      # 靠在一起的平台：看整塊的寬度
+            return g.get("gx2", plat["x2"]) - g.get("gx1", plat["x1"]) > 26 * self.s
         geo = self.screen_geo()
         scr = QGuiApplication.screenAt(QPoint(int((plat["x1"] + plat["x2"]) / 2), int(plat["y"]) + 2))
         top = scr.availableGeometry().top() if scr else geo.top()
@@ -1594,6 +1595,58 @@ class CatWindow(QWidget):
             return self.pending_toy[0]
         return self.surface_toy()
 
+    PLAT_ACTS = ("feed", "eat", "drink", "nibble", "bat", "swat", "scratch", "bubble", "watch", "knead", "bask")
+    STAND_ACTS = ("swat", "scratch", "bubble")          # 要用後腳站起來的玩法：上面要有空間
+
+    def item_plat(self, toy, act):
+        """放在平台上的東西：貓咪可以跳上去玩的話，回傳那塊平台（app.platform 的，有整塊的範圍）；不行回傳 None"""
+        if act not in self.PLAT_ACTS:
+            return None
+        pl = toy.rest_plat() if hasattr(toy, "rest_plat") else None
+        pl = self.app.platform(pl["hwnd"]) if pl else None
+        if pl is None or not self.plat_ok(pl):
+            return None
+        x1, x2 = pl.get("gx1", pl["x1"]), pl.get("gx2", pl["x2"])
+        if x2 - x1 < 60 * self.s:                        # 太窄：貓站不下（靠在一起的平台看整塊）
+            return None
+        if act in self.STAND_ACTS:                       # 站起來的玩法：上面不能有別的平台擋著
+            ax, bx = toy.center_x() - 40 * self.s, toy.center_x() + 40 * self.s
+            for q in self.app.platforms:
+                if q.get("toy") is None or q["hwnd"] in pl.get("group", (pl["hwnd"],)):
+                    continue
+                if q["x1"] < bx and q["x2"] > ax and pl["y"] - 105 * self.s < q["y"] < pl["y"] - 4:
+                    return None
+        if self.on_group(pl):
+            return pl
+        if self.toy_plat_taken(pl["hwnd"]):
+            return None
+        return pl
+
+    def on_group(self, pl):
+        """貓咪現在站在這塊平台（或跟它靠在一起的平台）上嗎"""
+        return bool(self.surface) and self.surface in pl.get("group", (pl["hwnd"],))
+
+    def jump_up_to(self, pl):
+        """跳上某一塊平台（太高就借別的平台一層一層跳上去）。跳不上去回傳 False"""
+        if self.surface and not is_toy_hwnd(self.surface):
+            return False
+        self.hop_route = []
+        feet = self.fy + GROUND_Y * self.s
+        here = self.app.platform(self.surface) if self.surface else None
+        if (here is not None and self.can_hop(here, pl)) or (here is None and feet - pl["y"] < self.MAX_JUMP * 1.3 * self.s):
+            self.jump_to_plat(pl)
+            return True
+
+        class _One:                                     # plan_route 用：只有這一塊平台的「玩具」
+            def platforms(_self):
+                return [pl]
+        route = self.plan_route(_One())
+        if not route:
+            return False
+        self.hop_route = [p["hwnd"] for p in route[1:]]
+        self.jump_to_plat(route[0])
+        return True
+
     def toy_plat_taken(self, hwnd):
         for c in self.app.cats:
             if c is self:
@@ -1630,10 +1683,13 @@ class CatWindow(QWidget):
             if manual:
                 self.say("娃娃被拿走了啦", 1.6)
             return False
+        up_plat = None
         if getattr(toy, "rest", None) and act not in ("perch", "nest", "litter", "wheel", "bounce", "slide", "ride", "seat", "robot"):
-            if manual:                                   # 放在平台上的東西：只能看，搆不到
-                self.say(random.choice(["放太高了，搆不到～", "在上面耶…拿不到"]), 1.8)
-            return False
+            up_plat = self.item_plat(toy, act)            # 放在平台上的東西：跳上去玩（站得下、跳得上去、要站起來的上面沒擋到）
+            if up_plat is None:
+                if manual:
+                    self.say(random.choice(["放太高了，搆不到～", "在上面耶…拿不到"]), 1.8)
+                return False
         if act == "drink" or (act == "feed" and self.app.is_drink(toy)):
             if self.thirst >= (95 if manual else 88) and not (act == "feed" and self.hunger < 90):
                 if manual:
@@ -1669,13 +1725,20 @@ class CatWindow(QWidget):
         self.set_state("sit", 0.5)
         if not toy.is_food:
             self.last_toy = (toy, time.monotonic())
+        if up_plat is not None and not self.on_group(up_plat):   # 東西在平台上、貓不在那塊平台上：先跳上去，落地後再玩
+            if not self.jump_up_to(up_plat):
+                if manual:
+                    self.say("太高了，跳不上去…", 1.8)
+                return False
+            self.pending_toy = (toy, act)
+            return True
         if act in ("perch", "nest", "litter", "wheel", "bounce", "slide", "ride", "seat", "robot"):
             ok = self.toy_jump(toy, act)
             if not ok and manual:
                 high = toy.floating or getattr(toy, "rest", None)
                 self.say("太高了，跳不上去…" if high else "上面沒位子了", 1.8)
             return ok
-        if self.surface:                                             # 在別的玩具上：先跳下來
+        if self.surface and up_plat is None:                         # 在別的玩具上：先跳下來
             self.hop_off(toward=toy.center_x())
             self.pending_toy = (toy, act)
             return True
@@ -1978,6 +2041,13 @@ class CatWindow(QWidget):
             self.facing_right = land > self.center_x() if abs(land - self.center_x()) > 2 else self.facing_right
             self.set_state("sit", random.uniform(0.35, 0.6))
             self.after_walk = ("jump_now", nxt["hwnd"], land)
+            return
+        if self.pending_toy and getattr(self.pending_toy[0], "rest", None):   # 跳上來玩放在平台上的東西
+            item, act = self.pending_toy
+            self.pending_toy = None
+            if self.app.has_item(item):
+                self.set_state("sit", 0.3)
+                self.play_with(item, act, manual=True)
             return
         if toy.kind == "litter":
             if self.want_poop:
@@ -3787,6 +3857,14 @@ class CatWindow(QWidget):
                     if self.target_x is not None:
                         self.target_x += delta
                     self.surface_wl = plat["wl"]
+                cx = self.center_x()
+                if not (plat["x1"] - 4 <= cx <= plat["x2"] + 4) and len(plat.get("group", ())) > 1:
+                    nb = [self.app.platform(h) for h in plat["group"] if h != plat["hwnd"]]
+                    nb = [q for q in nb if q and q["x1"] - 4 <= cx <= q["x2"] + 4]
+                    if nb:                                       # 走到旁邊靠在一起的平台上：改站那一塊
+                        plat = nb[0]
+                        self.surface = plat["hwnd"]
+                        self.surface_wl = plat["wl"]
                 if self.is_robot_plat(plat):                  # 坐在掃地機器人上：永遠在正中間
                     self.fx = (plat["x1"] + plat["x2"]) / 2 - MIRROR_X * self.s
                 elif not (plat["x1"] - 4 <= self.center_x() <= plat["x2"] + 4):
@@ -5426,7 +5504,8 @@ class DeskCatApp:
         geo = cat.screen_geo()
         out = []
         for t in self.toys + self.foods:
-            if not self.is_drink(t) or t.airborne or t.rest or not same_place(t, cat) or not self.toy_free(t, cat):
+            if not self.is_drink(t) or t.airborne or not same_place(t, cat) or not self.toy_free(t, cat) \
+                    or (t.rest and not cat.item_plat(t, "drink" if not t.is_food else "feed")):
                 continue
             if t.is_food and not t.available():
                 continue
@@ -5441,7 +5520,8 @@ class DeskCatApp:
         geo = cat.screen_geo()
         out = []
         for fd in self.foods:
-            if not fd.available() or not same_place(fd, cat) or not self.toy_free(fd, cat) or fd.rest:
+            if not fd.available() or not same_place(fd, cat) or not self.toy_free(fd, cat) \
+                    or (fd.rest and not cat.item_plat(fd, "feed")):
                 continue
             if self.is_drink(fd):                  # 水是用喝的（drink_options）
                 continue
@@ -5604,8 +5684,8 @@ class DeskCatApp:
         for t in self.toys:
             if t.kind == "litter" or t.airborne or not same_place(t, cat) or not self.toy_free(t, cat):
                 continue
-            if t.rest and not t.sp.get("plats"):        # 放在平台上的小東西搆不到
-                continue
+            if t.rest and not t.sp.get("plats") and not any(cat.item_plat(t, a) for a in t.sp.get("acts", [])):
+                continue                                 # 放在平台上的小東西：跳得上去、站得下才會去玩
             if self.is_drink(t) or not t.sp.get("acts"):    # 喝水機：口渴才去（drink_options）；氣球不能玩
                 continue
             if t.kind in COSTUME_KIND and (t.st.get("worn") or cat.costume):   # 造型衣：被穿走了／自己已經穿著
@@ -5768,6 +5848,7 @@ class DeskCatApp:
     def rebuild_platforms(self):
         """視窗上緣（每 0.2 秒更新）+ 玩具上的平台（每一格更新，玩具被拖著走時貓咪會跟著）"""
         plats = self.win_platforms + [p for t in self.toys for p in t.platforms()]
+        self.group_platforms(plats)
         # 同一個視窗可能被切成好幾段，貓咪只記得視窗，所以挑離牠最近的一段
         self.platforms = plats
         m = {}
@@ -5781,6 +5862,42 @@ class DeskCatApp:
                                                   else min(abs(s["x1"] - c.center_x()), abs(s["x2"] - c.center_x())))
         for h, segs in m.items():
             self._plat_map.setdefault(h, segs[0])
+
+    PLAT_JOIN_GAP = 10      # 兩個平台（貓跳台的層、懸空小平台）一樣高、中間的縫小於這個（像素）：當成同一塊
+
+    def group_platforms(self, plats):
+        """一樣高、左右靠在一起的平台連成一塊：每個平台記下整塊的左右端（gx1, gx2）和整塊有哪些平台（group）。
+        貓咪可以直接走過去、滾動的玩具也會滾過去；判斷平台夠不夠大也看整塊"""
+        for p in plats:
+            p["gx1"], p["gx2"], p["group"] = p["x1"], p["x2"], (p["hwnd"],)
+        cand = [p for p in plats if p.get("toy") is not None and not p.get("nest") and not p.get("hole")
+                and TOYS.get(p["toy"].model, {}).get("plats") and p["toy"].family in ToyWindow.SUPPORT
+                and not p["toy"].dragging and not p["toy"].airborne]
+        if len(cand) < 2:
+            return
+        parent = list(range(len(cand)))
+
+        def find(i):
+            while parent[i] != i:
+                parent[i] = parent[parent[i]]
+                i = parent[i]
+            return i
+        for i, a in enumerate(cand):
+            for j in range(i + 1, len(cand)):
+                b = cand[j]
+                if (abs(a["y"] - b["y"]) <= 3 and a["x1"] <= b["x2"] + self.PLAT_JOIN_GAP
+                        and b["x1"] <= a["x2"] + self.PLAT_JOIN_GAP and same_place(a["toy"], b["toy"])):
+                    parent[find(i)] = find(j)
+        groups = {}
+        for i, p in enumerate(cand):
+            groups.setdefault(find(i), []).append(p)
+        for g in groups.values():
+            if len(g) < 2:
+                continue
+            x1, x2 = min(p["x1"] for p in g), max(p["x2"] for p in g)
+            hw = tuple(p["hwnd"] for p in g)
+            for p in g:
+                p["gx1"], p["gx2"], p["group"] = x1, x2, hw
 
     def tick(self):
         now = time.monotonic()
