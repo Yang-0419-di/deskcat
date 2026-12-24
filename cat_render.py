@@ -43,6 +43,11 @@ BREEDS = {
                       ear="point", leg_len=14.5, leg_w=10.5, tail_w=16, fluffy=True, fluff=2, rag=True, sprite="ragdoll",
                       preset=dict(pattern="point", main_color="#f9f4ea", pattern_color="#8e7f74",
                                   eye_color="#4aa6ec")),
+    # 奶茶布偶貓：照使用者的參考圖（奶油色長毛、奶茶色的臉罩和背、奶茶色蓬蓬尾巴、藍眼睛）。腳跟布偶貓一樣是長腿
+    "milkrag":   dict(name="奶茶布偶貓", body_rx=30, body_ry=18, head_r=18.5,
+                      ear="point", leg_len=14.5, leg_w=10.5, tail_w=16, fluffy=True, fluff=2, rag=True, sprite="milkrag",
+                      preset=dict(pattern="point", main_color="#f8f0e5", pattern_color="#cdae94",
+                                  eye_color="#7ccaee")),
     "mainecoon": dict(name="緬因貓", body_rx=32, body_ry=17, head_r=17,
                       ear="lynx", leg_len=19, leg_w=9, tail_w=15, fluffy=True, fluff=2, mane=True,
                       face="coon", white_ruff=True, shaggy=True, soft_outline=True, coon_style="ref", sprite="mainecoon", vector_as="longhair",
@@ -70,7 +75,7 @@ BREEDS = {
 }
 
 # 照參考圖畫的品種：花紋固定（布偶貓重點色、緬因貓虎斑），毛色、花紋色、眼睛顏色可以換（sprite_color.py）
-FIXED_LOOK = {"ragdoll": dict(pattern="point"),
+FIXED_LOOK = {"ragdoll": dict(pattern="point"), "milkrag": dict(pattern="point"),
               "mainecoon": dict(pattern="tabby", mane_color="", accent_color=""),
               "exotic": dict(pattern="tabby", mane_color="", accent_color="")}
 
@@ -3696,7 +3701,7 @@ def random_look():
     if breed == "siamese":
         look.pattern, look.main_color, look.pattern_color, look.eye_color = "point", "#f3e3c8", "#4a3428", "#6fb3e8"
     preset = BREEDS[breed].get("preset")
-    if preset and (breed in ("ragdoll", "leopardcat", "redpanda") or random.random() < 0.6):
+    if preset and (breed in ("ragdoll", "milkrag", "leopardcat", "redpanda") or random.random() < 0.6):
         for k, v in preset.items():
             setattr(look, k, v)
     return look

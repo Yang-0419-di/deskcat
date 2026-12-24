@@ -277,7 +277,7 @@ class CatSettingsDialog(QDialog):
         if sprite:
             self.pattern.setEnabled(False)
             self.pat_sw.setEnabled(True)
-            if sprite == "ragdoll":
+            if sprite in ("ragdoll", "milkrag"):
                 self.main_label.setText("底色（身體）")
                 self.pat_label.setText("重點色（臉、耳朵、尾巴）")
             else:

@@ -99,7 +99,7 @@ def recolor_rgba(a, cfg, main, pat, eye, protect=(), eyes=()):
             new = np.where((L > Lc)[..., None], C * (1 - k2) + rgb * k2, new)
         new = np.where((L < ink_l)[..., None], rgb, new)
         if fur_hue:                                      # 鮮豔的毛色：看色相（粉紅鼻子、耳朵內側、白鬍鬚不在範圍內）
-            fur = vis & (h >= fur_hue[0]) & (h <= fur_hue[1]) & (s > 0.12) & ~eye_m & ~keep
+            fur = vis & (h >= fur_hue[0]) & (h <= fur_hue[1]) & (s > cfg.get("fur_sat_min", 0.12)) & ~eye_m & ~keep
         else:
             fur = vis & (s < cfg["sat_max"]) & ~eye_m & ~keep
         rgb[fur] = np.clip(new[fur], 0, 255)

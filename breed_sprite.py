@@ -58,6 +58,8 @@ POSE_DX = {}
 SIT_LEG_SKIP = 0.0
 SIT_FILL_ON_TOP = False
 LEG_EXT_FROM = 0.62                    # 腳的圖從髖往下多少比例以後才開始拉長（上面跟身體重疊，不拉）
+TAIL_BELOW = 9.0                       # 坐著、睡覺時尾巴最多可以垂到地面下面多少（畫布單位；一般的貓也會蓋過工具列、平台的邊）
+BFAR_FROM_BACK = None                  # 遠側後腳改用近側後腳（往前移, 腳掌高）；None＝用參考圖的遠側後腳
 LEG_EXT = 0.0                          # 長腿品種：站／走／跑…時腳拉長多少（參考圖像素）
 F_EYES = ()
 F_EYE_R = (1.0, 1.0)
@@ -360,7 +362,7 @@ def _stand(p, rig, info):
     p.setTransform(_rot(*TAIL_PIVOT, -info.get("sway", 0.0) * 2.2) * body, True)
     _draw(p, "tail")
     p.restore()
-    _bend(p, "leg_bfar", _k(angles[3]), HIP_FAR_Y, body, ext=ext)
+    _far_back(p, _k(angles[3]), body, ext)
     _far_front(p, _k(angles[1]), body, ext)
     head = info.get("head_tr") or QTransform()
     if info.get("head_tr") is not None:
@@ -380,11 +382,15 @@ def _sit(p, rig, info, pose):
     R = SIT_PIVOT                                 # 屁股著地的那一點
     body = _rot(*R, tilt) * QTransform.fromTranslate(0, SIT_DROP)   # 短腿胖胖的品種：整隻再往下坐一點（屁股貼地）
     ground = AY
+    # 尾巴：放到地上、往前繞。尾巴不跟身體一起裁在地面（跟一般的貓一樣可以垂到地面下面一點：
+    # 坐在工具列、平台的邊上時尾巴才不會被切掉一半）
+    tail = _rot(*TAIL_PIVOT, SIT_TAIL_ANG + 3 * math.sin(t * 1.8)) * body
+    p.save()
+    p.setClipRect(QRectF(-2000, -2000, 5000, ground + 2000 + TAIL_BELOW / S))
+    _draw(p, "tail", tail)
+    p.restore()
     p.save()
     p.setClipRect(QRectF(-2000, -2000, 5000, ground + 2000 + 1))
-    # 尾巴：放到地上、往前繞
-    tail = _rot(*TAIL_PIVOT, SIT_TAIL_ANG + 3 * math.sin(t * 1.8)) * body
-    _draw(p, "tail", tail)
     # 遠側前腳：直直撐地（暗一點，在近側那隻後面一點）
     _sit_leg(p, "leg_front_far", body, LEG_FRONT_HIP_X, SIT_FAR_DX, ground)
     _sit_hind(p, body, ground)                    # 遠側的後腳：在身體最後面、暗一點、腳掌高一點（看起來在另一邊）
@@ -425,6 +431,16 @@ def _far_front(p, k, body, ext):
         _bend(p, "leg_front", k, HIP_Y, QTransform.fromTranslate(dx, -up) * body, ext=ext, dark=True)
     else:
         _bend(p, "leg_ffar", k, HIP_FAR_Y, body, ext=ext)
+
+
+def _far_back(p, k, body, ext):
+    """遠側後腳。參考圖的遠側後腳只露出肚子下面一小截（短腿的參考圖），拉長成長腿會變形：
+    BFAR_FROM_BACK = (往前移多少, 腳掌高多少)：改用近側後腳暗一點、往前移、腳掌高一點，畫在身體後面"""
+    if BFAR_FROM_BACK:
+        dx, up = BFAR_FROM_BACK
+        _bend(p, "leg_back", k, HIP_Y, QTransform.fromTranslate(dx, -up) * body, ext=ext, dark=True)
+    else:
+        _bend(p, "leg_bfar", k, HIP_FAR_Y, body, ext=ext)
 
 
 def _rump_round(p, body, tail_tr):
@@ -755,7 +771,7 @@ def _sleep(p, rig, info):
         rp = body.map(QPointF(TAIL_PIVOT[0], AY - drop))
         body = body * QTransform.fromTranslate(-rp.x(), -rp.y()) * QTransform().rotate(SLEEP_LOW[0]) * QTransform.fromTranslate(rp.x(), rp.y())
     p.save()
-    p.setClipRect(QRectF(-2000, -2000, 5000, ground + 2000))
+    p.setClipRect(QRectF(-2000, -2000, 5000, ground + 2000 + TAIL_BELOW / S))   # 尾巴可以蓋過地面一點（跟坐著一樣）
     tail_tr = _rot(*TAIL_PIVOT, SLEEP_TAIL_ANG) * body
     if low_mode and SLEEP_LOW_TAIL:               # 不在貓窩：尾巴繞尾巴根的上緣再往下轉，貼到地上（根部上緣不動，才不會從背上翹出一角）
         a, px, py = SLEEP_LOW_TAIL
@@ -772,6 +788,7 @@ def _sleep(p, rig, info):
         p.restore()
     else:
         _draw(p, "tail", tail_tr)
+    p.setClipRect(QRectF(-2000, -2000, 5000, ground + 2000))     # 身體、頭照樣裁在地面
     head = QTransform()
     n = body.map(QPointF(*NECK))
     head.translate(n.x() + SLEEP_HEAD[0], n.y() + SLEEP_HEAD[1])
@@ -827,6 +844,10 @@ def _stretch(p, rig, info, k):
     p.restore()
     for key, hip_x in (("leg_bfar", BFAR_HIP_X), ("leg_back", LEG_BACK_HIP_X)):
         if key == "leg_back":
+            continue
+        if BFAR_FROM_BACK:                               # 遠側後腳改用近側後腳（暗一點、往前移）
+            _sit_leg(p, "leg_back@dark", QTransform.fromTranslate(BFAR_FROM_BACK[0], 0) * body,
+                     LEG_BACK_HIP_X, 0.0, ground)
             continue
         _sit_leg(p, key, body, hip_x, 0.0, ground, HIP_FAR_Y)
     head = _rot(*NECK, -tilt * 0.4) * body
@@ -1020,7 +1041,7 @@ BREED_CONFIG = {
                      eye_hue=(0.5, 0.66), sat_max=0.26, keep_light=None,
                      protect={"f_type": [(408, 498, 756, 600)]}),
         OUTLINE_W=0.8,                     # 站起來時向量身體的輪廓粗細（跟頭上的線一樣）
-        SIT_HEAD_PIV=(340.0, 200.0), SIT_TAIL_ANG=-62.0, SIT_DROP=0.0, SLEEP_HEAD=(-2.0, 8.0, 6.0), SLEEP_TAIL_ANG=-78.0, SLEEP_LOW_EXTRA=0.0, SLEEP_LOW=(9.0, 5.0), SLEEP_LOW_TAIL=None, SLEEP_RUMP=None, SIT_HIND_DX=100.0, SIT_GAP_FILL=None, SIT_HIND_UP=6.0, GROOM_SPLIT=0.5, GROOM_UPPER_ANG=35.0, GROOM_PAW=(14.0, 22.0), FFAR_FROM_FRONT=(32.0, 5.0), SIT_THIGH=None,
+        SIT_HEAD_PIV=(340.0, 200.0), SIT_TAIL_ANG=-62.0, SIT_DROP=0.0, SLEEP_HEAD=(-2.0, 8.0, 6.0), SLEEP_TAIL_ANG=-78.0, SLEEP_LOW_EXTRA=0.0, SLEEP_LOW=(9.0, 5.0), SLEEP_LOW_TAIL=None, SLEEP_RUMP=None, SIT_HIND_DX=100.0, SIT_GAP_FILL=None, SIT_HIND_UP=6.0, GROOM_SPLIT=0.5, GROOM_UPPER_ANG=35.0, GROOM_PAW=(14.0, 22.0), FFAR_FROM_FRONT=(32.0, 5.0), SIT_THIGH=None, BFAR_FROM_BACK=None,
     ),
 }
 
@@ -1047,5 +1068,9 @@ except Exception:                      # noqa: BLE001
     pass
 try:
     import exotic_sprite_cfg           # noqa: F401
+except Exception:                      # noqa: BLE001
+    pass
+try:
+    import milkrag_sprite_cfg          # noqa: F401
 except Exception:                      # noqa: BLE001
     pass
