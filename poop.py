@@ -167,6 +167,8 @@ class PoopWindow(QWidget):
         super().__init__(None, Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool
                          | Qt.NoDropShadowWindowHint)
         self.app = app
+        self.room = getattr(app, "_cur_room", None)     # None＝桌面；錄影室＝在錄影室裡
+        self.depth = getattr(app, "_cur_depth", 0.0) if self.room is not None else 0.0   # 錄影室裡放在地板的哪一排
         self.size = max(0.5, min(2.2, float(size or 1.0)))
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
@@ -189,6 +191,8 @@ class PoopWindow(QWidget):
         return QPoint(int(self.fx + self.width() / 2), int(self.fy + self.height() * 0.55))
 
     def screen_geo(self):
+        if getattr(self, "room", None) is not None:
+            return self.room.stage_geo(self.depth)
         c = QPoint(int(self.fx + self.width() / 2), int(self.fy + POOP_GROUND * self.sc) - 5)
         scr = QGuiApplication.screenAt(c) or QGuiApplication.primaryScreen()
         return scr.availableGeometry()

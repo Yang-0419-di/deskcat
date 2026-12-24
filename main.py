@@ -277,11 +277,22 @@ def ui_font(px):
 
 
 # ---------------------------------------------------------------- 一隻貓 = 一個透明視窗
+def same_place(a, b):
+    """兩個東西在同一個地方嗎（同一個螢幕；或都在錄影室裡——錄影室裡每一排地板的範圍不一樣，所以看房間）"""
+    ra, rb = getattr(a, "room", None), getattr(b, "room", None)
+    if ra is not None or rb is not None:
+        return ra is rb
+    return a.screen_geo() == b.screen_geo()
+
+
 class CatWindow(QWidget):
     def __init__(self, app, look: CatLook, start_x=None):
         super().__init__(None, Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool
                          | Qt.NoDropShadowWindowHint)
         self.app = app
+        self.room = getattr(app, "_cur_room", None)     # 在哪裡：None＝桌面；錄影室＝在錄影室裡（見 studio.py）
+        self.depth = 0.0                 # 錄影室裡站在地板的哪一排（從牆角往前幾像素）；depth_target：要走到哪一排
+        self.depth_target = 0.0
         self.look = look
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
@@ -424,6 +435,8 @@ class CatWindow(QWidget):
         self.update()
 
     def screen_geo(self):
+        if self.room is not None:                       # 在錄影室裡：錄影室的舞台就是整個世界（地面＝自己那一排）
+            return self.room.stage_geo(self.depth)
         center = QPoint(int(self.fx + MIRROR_X * self.s), int(self.fy + GROUND_Y * self.s) - 5)
         scr = QGuiApplication.screenAt(center) or QGuiApplication.primaryScreen()
         return scr.availableGeometry()
@@ -458,6 +471,8 @@ class CatWindow(QWidget):
         geo = self.screen_geo()
         scr = QGuiApplication.screenAt(QPoint(int((plat["x1"] + plat["x2"]) / 2), int(plat["y"]) + 2))
         top = scr.availableGeometry().top() if scr else geo.top()
+        if self.room is not None:                       # 錄影室：上面要留空間的是舞台的上緣
+            top = geo.top()
         return (plat["y"] - top > (GROUND_Y - 30) * self.s and plat["x2"] - plat["x1"] > 70 * self.s
                 and plat["y"] < self.ground_y() + GROUND_Y * self.s - 30 * self.s)
 
@@ -511,6 +526,8 @@ class CatWindow(QWidget):
         self.facing_right = self.target_x > self.fx
         self.set_state("run" if run else "walk", 6 if run else 30)
         self.after_walk = after
+        if self.room is not None:                        # 錄影室：一邊走一邊往前後移，走到要去的那一排
+            self.depth_target = self.app.depth_for(after, self)
 
     def surface_cluttered(self):
         """站的這個平台（貓跳台的一層、懸空平台）上面堆了別的東西嗎？（堆了東西就不能在上面睡）"""
@@ -542,6 +559,8 @@ class CatWindow(QWidget):
     BELLY_CHANCE = 0.4               # 睡覺時仰躺著睡的機率（在哪裡睡都一樣）
     SLEEP_COOLDOWN = 180.0           # 剛睡醒幾秒內完全不睏（自己打盹、在貓窩／毯子／陽光上睡著、一起睡都不會發生）
     SLEEP_RAMP = 600.0               # 之後再過幾秒慢慢變到最睏
+    COSTUME_COOL = 300.0             # 用右鍵脫掉造型衣後，幾秒內不會自己再去穿（叫牠去穿還是可以）
+    AIR_STATES = ("drag", "bite", "fall", "jump", "flip", "flip_prep", "climb", "climb_down", "shot", "edge_down")
 
     def drowsy(self):
         """想睡的程度 0～1：剛睡醒 3 分鐘是 0，之後 10 分鐘慢慢變到 1。
@@ -564,7 +583,7 @@ class CatWindow(QWidget):
             self.go_sleep(reason)
 
     def sleep_spot_ok(self, t):
-        if t.family not in self.SLEEP_SPOTS or t.airborne or t.screen_geo() != self.screen_geo():
+        if t.family not in self.SLEEP_SPOTS or t.airborne or not same_place(t, self):
             return False
         if not self.app.toy_free(t, self):
             return False
@@ -1542,12 +1561,21 @@ class CatWindow(QWidget):
             return
         toy = c["toy"]
         toy.st.pop("worn", None)
+        toy.depth = self.depth                           # 錄影室：衣服放在貓咪站的那一排
         if self.app.has_item(toy):
             self.app.drop_costume(toy, self.center_x(), self.screen_geo())
         if say:
             self.say(random.choice(["脫掉了～", "好熱喔", "換下來了", "（甩甩毛）"]), 1.6)
             self.happy_until = time.monotonic() + 1.5
         self.update()
+
+    def manual_take_off(self):
+        """右鍵「脫掉造型衣」：馬上脫下來（在高處、被拎著時衣服掉回地上），5 分鐘內不會自己再去穿"""
+        if not self.costume:
+            return
+        quiet = self.state in ("sleep", "belly") or self.state in self.AIR_STATES
+        self.take_off_costume(say=not quiet)
+        self.costume_cool = time.monotonic() + self.COSTUME_COOL
 
     def toy_claim(self):
         """這隻貓現在佔用了哪個玩具（正在玩、正走過去、正跳上去或待在上面）"""
@@ -1580,6 +1608,10 @@ class CatWindow(QWidget):
         """去玩某個玩具。回傳 False 表示現在沒辦法"""
         if not self.app.has_item(toy):
             return False
+        if getattr(toy, "room", None) is not self.room:          # 一隻在錄影室、一個在桌面：碰不到
+            if manual:
+                self.say("那個不在這裡啦" if self.room is None else "錄影室裡沒有那個耶", 1.6)
+            return False
         if self.state in ("drag", "bite", "fall", "jump", "flip", "flip_prep", "climb", "climb_down", "shot", "edge_down"):
             return False
         sp = toy.sp
@@ -1588,6 +1620,8 @@ class CatWindow(QWidget):
                 self.say("這個要用大砲撞破啦！", 1.8)
             return False
         act = act or ("feed" if toy.is_food else random.choice(sp["acts"]))
+        if act == "wear" and not manual and time.monotonic() < getattr(self, "costume_cool", 0.0):   # 剛被脫掉：一陣子內不會自己再去穿
+            return False
         if act == "wear" and (self.costume or toy.st.get("worn") or toy.airborne):   # 已經穿著了／被別的貓穿走了
             if manual:
                 self.say("已經穿著衣服了啦" if self.costume else "衣服被穿走了", 1.6)
@@ -1620,7 +1654,7 @@ class CatWindow(QWidget):
             self.hop_off(toward=toy.center_x())
             self.pending_toy = (toy, act)
             return True
-        if toy.screen_geo() != self.screen_geo():
+        if not same_place(toy, self):
             if manual:
                 self.say("那個玩具在別的螢幕耶", 2.0)
             return False
@@ -1662,7 +1696,7 @@ class CatWindow(QWidget):
                 self.say(random.choice(["開飯了！", "有吃的！", "喵喵喵！"]), 1.4)
             else:
                 self.say(random.choice(["喵！", "好耶！", "我來了～"]), 1.2)
-        if abs(tx - self.center_x()) > 6 * self.s:
+        if abs(tx - self.center_x()) > 6 * self.s or (self.room is not None and abs(toy.depth - self.depth) > 6):
             far = abs(tx - self.center_x()) > 300 * self.s and act != "bat"
             self.go_to(tx, run=far, after=("toy", toy, act, tx))
             self.state_until = time.monotonic() + 25
@@ -1829,7 +1863,7 @@ class CatWindow(QWidget):
         out = []
         geo = self.screen_geo()
         for t in self.app.toys:
-            if t.airborne or t.dragging or t is exclude or t.screen_geo() != geo:
+            if t.airborne or t.dragging or t is exclude or not same_place(t, self):
                 continue
             for p in t.platforms():
                 if p["nest"] or p["hole"] or p["hwnd"] == self.surface or self.toy_plat_taken(p["hwnd"]):
@@ -1894,7 +1928,7 @@ class CatWindow(QWidget):
         return True
 
     def litter_ok(self, t):
-        return (t.kind == "litter" and t.screen_geo() == self.screen_geo() and not t.airborne
+        return (t.kind == "litter" and same_place(t, self) and not t.airborne
                 and self.app.toy_free(t, self))
 
     def go_litter(self):
@@ -2333,7 +2367,7 @@ class CatWindow(QWidget):
     def free_plushes(self):
         geo = self.screen_geo()
         return [t for t in self.app.toys if t.kind == "plush" and not t.st.get("mode") and not t.airborne
-                and not t.rest and not t.dragging and t.screen_geo() == geo and self.app.toy_free(t, self)]
+                and not t.rest and not t.dragging and same_place(t, self) and self.app.toy_free(t, self)]
 
     def try_plush_sleep(self, reason):
         if self.surface or self.costume or random.random() >= self.PLUSH_SLEEP:
@@ -2593,7 +2627,7 @@ class CatWindow(QWidget):
         if not self.app.cfg.get("social", True) or self.surface:
             return False
         cands = [o for o in self.app.cats if o is not self and o.available() and not o.surface
-                 and o.screen_geo() == self.screen_geo() and abs(o.center_x() - self.center_x()) < 600 * self.s]
+                 and same_place(o, self) and abs(o.center_x() - self.center_x()) < 600 * self.s]
         if not cands or random.random() >= self.TUG_CHANCE:
             return False
         o = min(cands, key=lambda o: abs(o.center_x() - self.center_x()))
@@ -3832,7 +3866,11 @@ class CatWindow(QWidget):
             if st == "run" and not (self.after_walk and self.after_walk[0] in ("social", "toy", "tug", "plush_sleep")):
                 self.target_x = max(lo, min(hi, cur.x() - MIRROR_X * self.s))
             dx = self.target_x - self.fx
-            if abs(dx) < max(4, speed * dt) or now > self.state_until:
+            behind = self.room is not None and abs(self.depth_target - self.depth) > 1.5   # 錄影室：左右到了、前後還沒到那一排
+            if behind and abs(dx) < max(4, speed * dt) and now <= self.state_until:
+                self.phase += speed * 0.8 * dt / (self.s * (9 if st == "walk" else 12))   # 往前／往後走（depth_step 在移）
+                self.fy = floor
+            elif abs(dx) < max(4, speed * dt) or now > self.state_until:
                 after = self.after_walk
                 self.after_walk = None
                 self.set_state("sit", self.rest())
@@ -4379,7 +4417,7 @@ class CatWindow(QWidget):
     def mousePressEvent(self, e):
         if e.button() == Qt.LeftButton:
             self.press_pos = e.globalPosition().toPoint()
-            self.grab_offset = self.press_pos - self.pos()
+            self.grab_offset = self.press_pos - QPoint(int(round(self.fx)), int(round(self.fy)))   # 抓住的點對準畫布（視窗有多開的邊，不能用視窗的位置）
         elif e.button() == Qt.RightButton:
             self.app.show_cat_menu(self, e.globalPosition().toPoint())
 
@@ -4709,6 +4747,7 @@ class CatWindow(QWidget):
             vx = max(-2500, min(2500, vx))
             if abs(vx) > 50:
                 self.facing_right = vx > 0
+            self.app.room_drop(self, e.globalPosition().toPoint())     # 拖進／拖出錄影室
             self.start_fall(vx, max(-2000, min(1500, vy)))
             self.was_dragged = True
         elif self.press_pos is not None:
@@ -4877,6 +4916,9 @@ class DeskCatApp:
         self.toys = []
         self.poops = []
         self.foods = []
+        self.studio = None               # 開著的錄影室（studio.py）
+        self._cur_room = None            # 現在在處理哪個地方的東西（新做出來的便便、玩具放在這裡）
+        self._cur_depth = 0.0            # 錄影室：現在在處理的貓站在哪一排（牠便便就在那一排）
         self.dying_poops = []            # 鏟起來、正在播消失動畫的便便
         self.scoop_overlays = []
         self.held_scoop = None           # 手上拿著的貓砂鏟道具
@@ -4980,7 +5022,7 @@ class DeskCatApp:
         geo = cat.screen_geo()
         awake, asleep = [], []
         for o in self.cats:
-            if o is cat or o.surface != cat.surface or o.screen_geo() != geo:
+            if o is cat or o.surface != cat.surface or not same_place(o, cat):
                 continue
             if abs(o.floor_y() + GROUND_Y * o.s - feet) > 4 or abs(o.center_x() - cat.center_x()) > 1400:
                 continue
@@ -5008,7 +5050,7 @@ class DeskCatApp:
         if not self.cfg.get("social", True) or newcat not in self.cats or not newcat.available():
             return
         others = [o for o in self.cats if o is not newcat and o.available() and not o.surface
-                  and not newcat.surface and o.screen_geo() == newcat.screen_geo()]
+                  and not newcat.surface and same_place(o, newcat)]
         if others:
             o = min(others, key=lambda o: abs(o.center_x() - newcat.center_x()))
             o.start_social("sniff", newcat)
@@ -5056,6 +5098,8 @@ class DeskCatApp:
         geo = pp.screen_geo()
         pp.fx = max(geo.left(), min(geo.right() - pp.width(), pp.fx))
         pp.move(int(pp.fx), int(pp.fy))
+        if pp.room is not None:                 # 在錄影室裡做出來的（貓咪在錄影室裡便便…）：小視窗透明，錄影室幫它畫
+            self.set_room(pp, pp.room)
         self.poops.append(pp)
         pp.show()
         self.restack()
@@ -5250,6 +5294,11 @@ class DeskCatApp:
         return item
 
     def drop_at(self, item, g):
+        st = self.studio
+        self.set_room(item, st if st is not None and st.contains(g) else None)   # 點在錄影室裡：放進錄影室
+        if item.room is not None:                                                 # 點在地板上：放在那一排
+            d = self.floor_depth(g.y())
+            item.depth = d if d is not None else 0.0
         item.fx = g.x() - item.width() / 2
         item.fy = g.y() - item.sp["ground"] * item.sc
         geo = item.screen_geo()
@@ -5302,6 +5351,8 @@ class DeskCatApp:
             toy.airborne = toy.fy < toy.ground_y() - 1 and not toy.floating
             toy.vy = 0.0
             toy._place()
+        if toy.room is not None:                 # 在錄影室裡做出來的（貓咪在錄影室裡便便…）：小視窗透明，錄影室幫它畫
+            self.set_room(toy, toy.room)
         self.toys.append(toy)
         toy.show_all()
         self.restack()
@@ -5329,6 +5380,8 @@ class DeskCatApp:
 
     def add_food(self, kind, x=None, size=1.0, flip=False, left=1.0, tray=0, save=True):
         fd = FoodWindow(self, kind, x, size, flip, left, tray)
+        if fd.room is not None:                 # 在錄影室裡做出來的（貓咪在錄影室裡便便…）：小視窗透明，錄影室幫它畫
+            self.set_room(fd, fd.room)
         self.foods.append(fd)
         fd.show_all()
         self.restack()
@@ -5373,7 +5426,7 @@ class DeskCatApp:
         geo = cat.screen_geo()
         out = []
         for t in self.toys + self.foods:
-            if not self.is_drink(t) or t.airborne or t.rest or t.screen_geo() != geo or not self.toy_free(t, cat):
+            if not self.is_drink(t) or t.airborne or t.rest or not same_place(t, cat) or not self.toy_free(t, cat):
                 continue
             if t.is_food and not t.available():
                 continue
@@ -5388,7 +5441,7 @@ class DeskCatApp:
         geo = cat.screen_geo()
         out = []
         for fd in self.foods:
-            if not fd.available() or fd.screen_geo() != geo or not self.toy_free(fd, cat) or fd.rest:
+            if not fd.available() or not same_place(fd, cat) or not self.toy_free(fd, cat) or fd.rest:
                 continue
             if self.is_drink(fd):                  # 水是用喝的（drink_options）
                 continue
@@ -5549,7 +5602,7 @@ class DeskCatApp:
         geo = cat.screen_geo()
         out = []
         for t in self.toys:
-            if t.kind == "litter" or t.airborne or t.screen_geo() != geo or not self.toy_free(t, cat):
+            if t.kind == "litter" or t.airborne or not same_place(t, cat) or not self.toy_free(t, cat):
                 continue
             if t.rest and not t.sp.get("plats"):        # 放在平台上的小東西搆不到
                 continue
@@ -5771,15 +5824,28 @@ class DeskCatApp:
             if c.costume and not self.has_item(c.costume["toy"]):
                 c.costume = None
                 c.update()
-        for t in self.toys:
-            t.tick(dt)
+        rooms = [None]
+        if self.studio is not None and self.studio_members():
+            rooms.append(self.studio)
+        for room in rooms:                                  # 桌面、錄影室各自跑（看不到另一邊的東西）
+            saved = self.enter_room(room)
+            try:
+                for t in self.toys:
+                    t.tick(dt)
+            finally:
+                self.leave_room(saved)
         for t in [t for t in self.toys if t.st.get("pop") is not None
                   and now - t.t0 - t.st["pop"] > 0.75]:        # 被撞破的氣球：碎片飛完就消失（永遠不會再長出來）
             self.remove_toy(t)
-        for fd in list(self.foods):
-            fd.tick(dt)
-        for pp in self.poops:
-            pp.tick(dt)
+        for room in rooms:
+            saved = self.enter_room(room)
+            try:
+                for fd in list(self.foods):
+                    fd.tick(dt)
+                for pp in self.poops:
+                    pp.tick(dt)
+            finally:
+                self.leave_room(saved)
         for pp in list(self.dying_poops):
             if pp.tick(dt):
                 self.dying_poops.remove(pp)
@@ -5789,8 +5855,345 @@ class DeskCatApp:
             self.refresh_platforms()
         else:
             self.rebuild_platforms()
-        for c in self.cats:
-            c.tick()
+        for room in rooms:
+            saved = self.enter_room(room)
+            try:
+                for c in list(self.cats):
+                    self._cur_depth = c.depth
+                    lfx = c.fx
+                    c.tick()
+                    if c.room is not None:
+                        self.depth_step(c, lfx, dt)
+            finally:
+                self.leave_room(saved)
+                self._cur_depth = 0.0
+
+    # ---------------------------------------------------------------- 錄影室（studio.py）
+    ROOM_LISTS = ("cats", "toys", "foods", "poops")
+
+    def enter_room(self, room):
+        """接下來只看得到 room 裡的貓咪、玩具、食物、便便（貓咪的 tick 裡找玩具、找朋友都只找同一邊的）。
+        回傳要交給 leave_room 的東西。沒開錄影室時什麼都不改"""
+        if self.studio is None:
+            return None
+        saved = {"room": self._cur_room, "plat": (self.platforms, self.win_platforms, self._plat_map)}
+        for name in self.ROOM_LISTS:
+            full = getattr(self, name)
+            sub = [x for x in full if getattr(x, "room", None) is room]
+            saved[name] = (full, list(sub))
+            setattr(self, name, sub)
+        self._cur_room = room
+        if room is not None:                     # 錄影室裡沒有桌面上的視窗可以爬：換成布景裡的家具（沙發、窗台、櫃子…）
+            self.win_platforms = room.scene_platforms()
+        self.rebuild_platforms()
+        return saved
+
+    def leave_room(self, saved):
+        if saved is None:
+            return
+        for name in self.ROOM_LISTS:
+            full, before = saved[name]
+            after = getattr(self, name)
+            removed = [x for x in before if x not in after]
+            added = [x for x in after if x not in before]
+            setattr(self, name, [x for x in full if x not in removed] + added)
+        self._cur_room = saved["room"]
+        self.platforms, self.win_platforms, self._plat_map = saved["plat"]
+
+    def depth_max(self, room=None):
+        st = room or self.studio
+        return st.depth_max() if st is not None else 0.0
+
+    def depth_for(self, after, cat):
+        """錄影室：貓咪走去做 after 這件事，要走到哪一排（去玩玩具＝玩具那一排、找朋友＝朋友那一排，散步＝隨便一排）"""
+        def obj_depth(a):
+            if isinstance(a, (ToyWindow, CatWindow, PoopWindow)) and a is not cat:
+                return a.depth
+            if isinstance(a, tuple):
+                if len(a) >= 2 and a[0] == "scene":                             # 布景的家具都靠牆：最後面那一排
+                    return 0.0
+                if len(a) >= 2 and a[0] == "toy" and isinstance(a[1], int):      # 跳上玩具的平台
+                    t = self.toy_by_id(a[1])
+                    if t is not None:
+                        return t.depth
+                for b in a:
+                    d = obj_depth(b)
+                    if d is not None:
+                        return d
+            return None
+        d = obj_depth(after) if after else None
+        if d is None:
+            d = random.uniform(0, self.depth_max(cat.room)) if random.random() < 0.6 else cat.depth_target
+        return max(0.0, min(self.depth_max(cat.room), d))
+
+    def depth_step(self, c, lfx, dt):
+        """錄影室裡的貓往要去的那一排移（跟左右走的進度一起到，看起來是斜著走）"""
+        D = self.depth_max(c.room)
+        c.depth_target = max(0.0, min(D, c.depth_target))
+        old = c.depth
+        t = None
+        if c.toy_act:                                     # 在玩玩具：就在玩具那一排
+            t = c.toy_act["toy"]
+        elif is_toy_hwnd(c.surface):                       # 站在玩具的平台上
+            pl = self.platform(c.surface)
+            t = pl.get("toy") if pl else None
+        if t is None and c.state == "jump" and getattr(c, "jump", None) and is_toy_hwnd(c.jump.get("hwnd")):
+            t = self.toy_by_id(c.jump["hwnd"][1])           # 跳上玩具的平台：空中就移到玩具那一排
+        on_scene = (isinstance(c.surface, tuple) and c.surface[:1] == ("scene",)) or (
+            c.state == "jump" and getattr(c, "jump", None) and isinstance(c.jump.get("hwnd"), tuple)
+            and c.jump["hwnd"][:1] == ("scene",))
+        if on_scene:                                      # 在家具上（或正跳上去）：靠牆那一排
+            c.depth_target = 0.0
+            c.depth += math.copysign(min(abs(c.depth), 420 * c.s * dt), -c.depth)
+        elif t is not None and getattr(t, "room", None) is c.room:
+            c.depth_target = max(0.0, min(D, t.depth))
+            rem = c.depth_target - c.depth
+            c.depth += math.copysign(min(abs(rem), 420 * c.s * dt), rem)
+        elif c.state in ("drag",):
+            return
+        else:
+            rem = c.depth_target - c.depth
+            if abs(rem) < 0.5:
+                c.depth = c.depth_target
+            elif c.state in ("walk", "run") and c.target_x is not None:
+                dx = abs(c.fx - lfx)
+                rx = abs(c.target_x - c.fx)
+                v = (180 if c.state == "run" else 55) * c.s * 0.8      # 前後最快跟左右差不多（不會一下子滑很遠）
+                if dx > 0.01 and rx > 4:
+                    step = rem * dx / (rx + dx)
+                    step = math.copysign(min(abs(step), v * dt), step)
+                else:                                         # 左右已經到了：直直往前／往後走
+                    step = math.copysign(min(abs(rem), v * dt), rem)
+                c.depth += step
+            elif c.state in ("sit", "walk", "run", "groom", "yawn", "stretch"):
+                c.depth += math.copysign(min(abs(rem), 60 * dt), rem)   # 走到了還差一點：慢慢補到那一排
+        c.depth = max(0.0, min(D, c.depth))
+        if c.depth != old and c.surface is None and c.state not in self.AIR_LIKE:
+            c.fy = c.floor_y()
+            c.place(c.fx, c.fy)
+
+    AIR_LIKE = ("drag", "bite", "fall", "jump", "flip", "flip_prep", "climb", "climb_down", "shot", "edge_down")
+
+    def floor_depth(self, y):
+        """錄影室：全螢幕座標的 y 在哪一排（在牆上＝None）"""
+        st = self.studio
+        if st is None:
+            return None
+        f = st.stage_geo(0).bottom() + 1
+        if y < f:
+            return None
+        return min(st.depth_max(), y - f)
+
+    def open_studio(self):
+        if self.studio is None:
+            import studio as studio_mod
+            self.studio = studio_mod.StudioWindow(self)
+        self.studio.show()
+        self.studio.showNormal()
+        self.studio.raise_()
+        self.studio.activateWindow()
+        return self.studio
+
+    def studio_closed(self, st):
+        if self.studio is st:
+            self.studio = None
+
+    def studio_members(self):
+        st = self.studio
+        if st is None:
+            return []
+        return [w for name in self.ROOM_LISTS for w in getattr(self, name) if getattr(w, "room", None) is st]
+
+    def set_room(self, w, room):
+        """把一個東西（貓咪、玩具、食物、便便）換到桌面或錄影室：在錄影室裡時本來的小視窗變透明（錄影室幫它畫）"""
+        w.room = room
+        op = 0.0 if room is not None else 1.0
+        for win in (w, getattr(w, "front", None)):
+            if win is None:
+                continue
+            win.setWindowOpacity(op)
+            if sys.platform == "win32" and win is w:   # 透明的小視窗滑鼠直接穿過去（交給錄影室轉過來；切到別的程式時也不會擋到）
+                try:
+                    import ctypes
+                    u = ctypes.windll.user32
+                    hwnd = int(win.winId())
+                    ex = u.GetWindowLongW(hwnd, -20)
+                    ex = (ex | 0x20 | 0x80000) if room is not None else (ex & ~0x20)
+                    u.SetWindowLongW(hwnd, -20, ex)
+                except Exception:                     # noqa: BLE001
+                    pass
+
+    def _move_item(self, w, x, y):
+        """玩具、食物、便便換位置（底部中間對準 x、y），之後自己掉到地上"""
+        if isinstance(w, PoopWindow):
+            w.fx = x - w.width() / 2
+            w.fy = w.ground_y()
+            w.move(int(w.fx), int(w.fy))
+            return
+        w.rest = None
+        w.fx = x - w.width() / 2
+        w.fy = min(y - w.sp["ground"] * w.sc, w.ground_y())
+        geo = w.screen_geo()
+        w.fx = max(geo.left() - w.width() * 0.3, min(geo.right() - w.width() * 0.7, w.fx))
+        w.airborne = w.fy < w.ground_y() - 1 and not getattr(w, "floating", False)
+        w.vy = 0.0
+        w._place()
+
+    def studio_put(self, cat):
+        """把一隻桌面上的貓放進錄影室：從舞台上面掉下來"""
+        st = self.studio
+        if st is None or cat not in self.cats or cat.room is st:
+            return
+        self.ensure_shown()
+        geo = st.stage_geo()
+        self._room_change_cat(cat, st)
+        cat.depth = cat.depth_target = random.uniform(0, st.depth_max())
+        cat.fx = random.uniform(geo.left() + geo.width() * 0.15, geo.right() - geo.width() * 0.15) - MIRROR_X * cat.s
+        cat.fy = geo.top() + 10 - GROUND_Y * cat.s * 0.3
+        cat.start_fall(0, 0)
+        cat.say(random.choice(["喵？這是哪裡", "要拍片了嗎？", "喵～攝影棚！"]), 1.8)
+
+    def studio_take(self, cat):
+        """讓錄影室裡的貓回到桌面：從錄影室視窗的位置掉回桌面的地上"""
+        if cat not in self.cats or cat.room is None:
+            return
+        self._room_change_cat(cat, None)
+        cat.start_fall(0, 0)
+
+    def _room_change_cat(self, cat, room):
+        if cat.state == "bite":
+            cat.bite = None
+            self.biter = None
+        cat.surface = None
+        cat.target_x = None
+        cat.queue = []
+        cat.set_state("sit", 1.0)                 # 正在玩的玩具、正在走去的地方都不算了
+        self.set_room(cat, room)
+        if cat.costume:                           # 穿著的衣服跟著走
+            self.set_room(cat.costume["toy"], room)
+
+    def studio_clear(self):
+        """錄影室關掉（或按「全部回到桌面」）：裡面的東西都回到桌面，從原本的位置掉下來"""
+        st = self.studio
+        if st is None:
+            return
+        for c in [c for c in self.cats if c.room is st]:
+            self.studio_take(c)
+        for w in [w for w in self.toys + self.foods + self.poops if w.room is st]:
+            if isinstance(w, ToyWindow) and w.st.get("worn"):
+                continue
+            self.set_room(w, None)
+            self._move_item(w, w.center_x() if hasattr(w, "center_x") else w.fx + w.width() / 2, w.fy + w.height())
+        self.restack()
+        self.save_soon()
+
+    def room_drop(self, w, g):
+        """拖著的東西在 g 放開：放在錄影室裡就進錄影室，拖到錄影室外面就回桌面"""
+        st = self.studio
+        if st is None:
+            return
+        inside = st.contains(g)
+        if inside:                                        # 放在地板上：就放在那一排（拖上拖下可以換前後）
+            bottom = w.fy + (GROUND_Y * w.s if isinstance(w, CatWindow) else w.sp["ground"] * w.sc
+                             if hasattr(w, "sp") else w.height())
+            d = self.floor_depth(bottom)
+            if d is not None:
+                w.depth = d
+                if isinstance(w, CatWindow):
+                    w.depth_target = d
+        if inside and w.room is not st:
+            if isinstance(w, CatWindow):
+                self._room_change_cat(w, st)
+                w.say(random.choice(["喵？這是哪裡", "要拍片了嗎？"]), 1.6)
+            else:
+                self.set_room(w, st)
+        elif not inside and w.room is st:
+            if isinstance(w, CatWindow):
+                self._room_change_cat(w, None)
+            else:
+                self.set_room(w, None)
+
+    def studio_moved(self, old, new):
+        """錄影室視窗被移動、改大小、換布景：裡面的東西跟著移（貼著地板）"""
+        dx = new.x() - old.x()
+        dfloor = new.bottom() - old.bottom()
+        st = self.studio
+        D = st.depth_max() if st is not None else 0.0
+        for w in [w for w in self.cats + self.toys + self.foods + self.poops if getattr(w, "room", None) is st]:
+            w.depth = max(0.0, min(D, getattr(w, "depth", 0.0)))
+            if isinstance(w, CatWindow):
+                w.depth_target = max(0.0, min(D, w.depth_target))
+        for c in [c for c in self.cats if c.room is st]:
+            if isinstance(c.surface, tuple) and c.surface[:1] == ("scene",):   # 站在家具上：跟著家具（tick 裡照家具的位置移）
+                if old != new and c.surface[1] != st.scene:                      # 換布景了：那個家具沒了，掉下來
+                    c.start_fall()
+                continue
+            c.fx += dx
+            c.fy += dfloor
+            if c.target_x is not None:
+                c.target_x += dx
+            lo, hi = c.x_bounds()
+            c.fx = max(lo, min(hi, c.fx))
+            if c.target_x is not None:
+                c.target_x = max(lo, min(hi, c.target_x))
+            c.place(c.fx, c.fy)
+        for w in [w for w in self.toys + self.foods + self.poops if w.room is st]:
+            w.fx += dx
+            w.fy += dfloor
+            if isinstance(w, PoopWindow):
+                w.fy = w.ground_y()
+                w.move(int(w.fx), int(w.fy))
+                continue
+            geo = w.screen_geo()
+            w.fx = max(geo.left() - w.width() * 0.3, min(geo.right() - w.width() * 0.7, w.fx))
+            if w.fy > w.ground_y():
+                w.fy = w.ground_y()
+            w._place()
+
+    def studio_stack(self):
+        """錄影室裡的東西，由下到上（跟 restack 的順序一樣）"""
+        st = self.studio
+        if st is None:
+            return []
+        cats = [c for c in self.cats if c.room is st]
+        toys = [t for t in self.toys if t.room is st]
+        foods = [f for f in self.foods if f.room is st]
+        out = [pp for pp in self.poops + self.dying_poops if getattr(pp, "room", None) is st]
+        bottom = [t for t in toys if t.kind in self.BOTTOM_TOYS and not t.dragging]
+        inside = []
+        for t in bottom:
+            out.append(t)
+            for c in cats:
+                if c.state != "drag" and c.inside_toy() is t:
+                    out.append(c)
+                    inside.append(c)
+            if t.front:
+                out.append(t.front)
+        out += [t for t in toys + foods if not t.dragging and not t.rest and t not in bottom]
+        out += [t for t in toys + foods if not t.dragging and t.rest]
+        top_states = ("drag", "bite", "shot", "edge_down")
+        out += [c for c in cats if c.state != "drag" and c not in inside and c.state not in top_states]
+        out += [t.front for t in toys if t not in bottom and t.front]
+        out += [c for c in cats if c.state in top_states]
+        for t in toys:
+            if t.dragging:
+                out.append(t)
+                if t.front:
+                    out.append(t.front)
+        inf = float("inf")
+
+        def key(w):                                  # 後面那排先畫、前面那排後畫（同一排照上面的順序）
+            if isinstance(w, CatWindow):
+                return inf if w.state in top_states else w.depth
+            t = getattr(w, "toy", None) if not hasattr(w, "sp") else w
+            if t is None:
+                return getattr(w, "depth", 0.0)
+            if getattr(t, "dragging", False):
+                return inf
+            if getattr(t, "rest", None):
+                return t.rest[0].depth
+            return t.depth
+        return sorted(out, key=key)
 
     def save_soon(self):
         if not self._save_pending:
@@ -5902,6 +6305,12 @@ class DeskCatApp:
             menu.addAction("☀️ 叫醒牠", lambda: cat.wake("喵！"))
         else:
             menu.addAction("😴 讓牠睡覺", lambda: cat.sleepy("nap"))
+        if cat.costume:
+            menu.addAction("👕 脫掉造型衣", cat.manual_take_off)
+        if cat.room is not None:
+            menu.addAction("🏠 回到桌面", lambda: self.studio_take(cat))
+        elif self.studio is not None:
+            menu.addAction("🎬 放進錄影室", lambda: self.studio_put(cat))
         menu.addSeparator()
         menu.addAction("🎨 換造型…", lambda: self.edit_cat(cat))
         sz = menu.addMenu("📏 大小")
@@ -5960,6 +6369,7 @@ class DeskCatApp:
         m.addAction("🍽️ 喵喵食堂（餵食菜單）…", lambda: self.open_food_menu())
         m.addAction("🐱 新增一隻貓", lambda: self.add_cat())
         m.addAction("🧸 玩具箱…", self.open_toybox)
+        m.addAction("🎬 錄影室（Win+G 錄得到）…", self.open_studio)
         if self.toys:
             m.addAction("🧺 收起所有玩具", lambda: [self.remove_toy(t) for t in list(self.toys)])
         m.addAction("👀 全部叫出來（Ctrl+Shift+L）" if self.hidden else "🙈 全部藏起來（Ctrl+Shift+L）",

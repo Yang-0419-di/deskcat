@@ -50,6 +50,8 @@ class ToyWindow(QWidget):
         super().__init__(None, Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool
                          | Qt.NoDropShadowWindowHint)
         self.app = app
+        self.room = getattr(app, "_cur_room", None)     # None＝桌面；錄影室（studio.py）＝在錄影室裡
+        self.depth = getattr(app, "_cur_depth", 0.0) if self.room is not None else 0.0   # 錄影室裡放在地板的哪一排
         self.model = kind if kind in self.CATALOG else next(iter(self.CATALOG))   # 款式（畫圖、尺寸用）
         self.sp = self.CATALOG[self.model]
         self.kind = self.sp.get("family", self.model)       # 哪一種玩具（貓咪怎麼玩用這個）
@@ -111,6 +113,8 @@ class ToyWindow(QWidget):
             self.front.setFixedSize(w, h)
 
     def screen_geo(self):
+        if getattr(self, "room", None) is not None:      # 在錄影室裡：錄影室的舞台
+            return self.room.stage_geo(self.depth)
         c = QPoint(int(self.fx + self.width() / 2), int(self.fy + self.sp["ground"] * self.sc) - 5)
         scr = QGuiApplication.screenAt(c) or QGuiApplication.primaryScreen()
         return scr.availableGeometry()
@@ -153,7 +157,7 @@ class ToyWindow(QWidget):
             return []
         out = []
         for t in self.app.toys:
-            if t is self or t.family not in self.SUPPORT or t.dragging or t.screen_geo() != self.screen_geo():
+            if t is self or t.family not in self.SUPPORT or t.dragging or not (t.room is self.room if (t.room or self.room) else t.screen_geo() == self.screen_geo()):
                 continue
             for i, pl in enumerate(t.platforms()):
                 if TOYS[t.model]["plats"][i][3] == "perch":
@@ -410,7 +414,7 @@ class ToyWindow(QWidget):
         if self.app.litters():
             return []
         geo = self.screen_geo()
-        return [pp for pp in self.app.poops if pp.screen_geo() == geo]
+        return [pp for pp in self.app.poops if (pp.room is self.room if (pp.room or self.room) else pp.screen_geo() == geo)]
 
     def robot_tick(self, dt):
         """自己到處跑；地上有便便就改路線先去吸掉；貓咪要跳上來時先停一下等牠"""
@@ -661,6 +665,8 @@ class ToyWindow(QWidget):
         elif self.dragging:
             self.dragging = False
             self.vy = 0.0
+            if hasattr(self.app, "room_drop"):            # 拖進／拖出錄影室
+                self.app.room_drop(self, e.globalPosition().toPoint())
             self.app.restack()
             self.app.save_soon()
         elif self.press_pos is not None:
