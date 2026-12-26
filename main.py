@@ -21,7 +21,7 @@ from cat_render import (CatLook, build_rig, costume_face_only, paint_cat, head_a
                         MIRROR_X, BREEDS, random_look, climb_anchor, face_reach, head_front, rig_boxhead)
 from toy_render import (TOYS, TOY_ORDER, TOY_SCALE, toy_pixmap, BOX_PEEK, BOX_PAW, BOX_RIM_Y, BOX_MOUTH_Y,
                         den_path, den_center, den_rim, family, styles, TOY_COLORS)
-from toys import ToyWindow, is_toy_hwnd
+from toys import ToyWindow, is_toy_hwnd, screen_for
 from toybox import ToyBoxDialog
 from poop import PoopWindow, ScoopOverlay, scoop_pixmap, poop_pixmap, MAX_POOPS
 from cute_menu import MENU_QSS, cutify, menu_header
@@ -438,8 +438,7 @@ class CatWindow(QWidget):
         if self.room is not None:                       # 在錄影室裡：錄影室的舞台就是整個世界（地面＝自己那一排）
             return self.room.stage_geo(self.depth)
         center = QPoint(int(self.fx + MIRROR_X * self.s), int(self.fy + GROUND_Y * self.s) - 5)
-        scr = QGuiApplication.screenAt(center) or QGuiApplication.primaryScreen()
-        return scr.availableGeometry()
+        return screen_for(center).availableGeometry()    # 腳下的點不在任何螢幕裡：用最近的螢幕（不要跑回主螢幕）
 
     def ground_y(self):
         return self.screen_geo().bottom() + 1 - GROUND_Y * self.s
@@ -558,9 +557,9 @@ class CatWindow(QWidget):
                    "robot": ("robot", 1)}
 
     BELLY_CHANCE = 0.4               # 睡覺時仰躺著睡的機率（在哪裡睡都一樣）
-    SLEEP_COOLDOWN = 180.0           # 剛睡醒幾秒內完全不睏（自己打盹、在貓窩／毯子／陽光上睡著、一起睡都不會發生）
-    SLEEP_RAMP = 600.0               # 之後再過幾秒慢慢變到最睏
-    COSTUME_COOL = 300.0             # 用右鍵脫掉造型衣後，幾秒內不會自己再去穿（叫牠去穿還是可以）
+    SLEEP_COOLDOWN = 90.0           # 剛睡醒幾秒內完全不睏（自己打盹、在貓窩／毯子／陽光上睡著、一起睡都不會發生）
+    SLEEP_RAMP = 180.0               # 之後再過幾秒慢慢變到最睏
+    COSTUME_COOL = 180.0             # 用右鍵脫掉造型衣後，幾秒內不會自己再去穿（叫牠去穿還是可以）
     AIR_STATES = ("drag", "bite", "fall", "jump", "flip", "flip_prep", "climb", "climb_down", "shot", "edge_down")
 
     def drowsy(self):
@@ -5234,8 +5233,7 @@ class DeskCatApp:
         if toy is not None and self.has_item(toy):
             g = g if g is not None else QCursor.pos()
             toy.st.pop("held", None)
-            scr = QGuiApplication.screenAt(g) or QGuiApplication.primaryScreen()
-            geo = scr.availableGeometry()
+            geo = screen_for(g).availableGeometry()
             toy.fx = max(geo.left() - toy.width() * 0.3, min(geo.right() - toy.width() * 0.7, g.x() - 32 * toy.sc))
             toy.fy = max(geo.top(), min(geo.bottom() + 1 - toy.height(), g.y() - 100 * toy.sc))
             toy.airborne = False

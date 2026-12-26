@@ -194,8 +194,8 @@ class PoopWindow(QWidget):
         if getattr(self, "room", None) is not None:
             return self.room.stage_geo(self.depth)
         c = QPoint(int(self.fx + self.width() / 2), int(self.fy + POOP_GROUND * self.sc) - 5)
-        scr = QGuiApplication.screenAt(c) or QGuiApplication.primaryScreen()
-        return scr.availableGeometry()
+        from toys import screen_for
+        return screen_for(c).availableGeometry()
 
     def ground_y(self):
         return self.screen_geo().bottom() + 1 - POOP_GROUND * self.sc

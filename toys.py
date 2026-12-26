@@ -20,6 +20,23 @@ ANIMATED = {"litter", "cat_tree", "cat_tree_condo", "wheel", "shelf", "box", "tu
 SIZE_MIN, SIZE_MAX = 0.4, 2.5
 
 
+def screen_for(pt):
+    """這一點在哪個螢幕。不在任何螢幕裡（例如腳站在第二螢幕最上緣、量的點剛好在螢幕外面一點，
+    或兩個螢幕中間的縫）：用離它最近的螢幕，不要直接跳回主螢幕"""
+    scr = QGuiApplication.screenAt(pt)
+    if scr is not None:
+        return scr
+    best, bd = None, None
+    for sc in QGuiApplication.screens():
+        g = sc.geometry()
+        dx = max(g.left() - pt.x(), 0, pt.x() - g.right())
+        dy = max(g.top() - pt.y(), 0, pt.y() - g.bottom())
+        d = dx * dx + dy * dy
+        if bd is None or d < bd:
+            best, bd = sc, d
+    return best or QGuiApplication.primaryScreen()
+
+
 def is_toy_hwnd(h):
     return isinstance(h, tuple) and len(h) == 3 and h[0] == "toy"
 
@@ -116,8 +133,7 @@ class ToyWindow(QWidget):
         if getattr(self, "room", None) is not None:      # 在錄影室裡：錄影室的舞台
             return self.room.stage_geo(self.depth)
         c = QPoint(int(self.fx + self.width() / 2), int(self.fy + self.sp["ground"] * self.sc) - 5)
-        scr = QGuiApplication.screenAt(c) or QGuiApplication.primaryScreen()
-        return scr.availableGeometry()
+        return screen_for(c).availableGeometry()
 
     def ground_y(self):
         return self.screen_geo().bottom() + 1 - self.sp["ground"] * self.sc
