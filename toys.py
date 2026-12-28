@@ -68,7 +68,8 @@ class ToyWindow(QWidget):
                          | Qt.NoDropShadowWindowHint)
         self.app = app
         self.room = getattr(app, "_cur_room", None)     # None＝桌面；錄影室（studio.py）＝在錄影室裡
-        self.depth = getattr(app, "_cur_depth", 0.0) if self.room is not None else 0.0   # 錄影室裡放在地板的哪一排
+        self.depth = getattr(app, "_cur_depth", 0.0) if self.room is not None else 0.0
+        self.line = []                    # 大砲排隊發射：排隊中的貓（照順序）   # 錄影室裡放在地板的哪一排
         self.model = kind if kind in self.CATALOG else next(iter(self.CATALOG))   # 款式（畫圖、尺寸用）
         self.sp = self.CATALOG[self.model]
         self.kind = self.sp.get("family", self.model)       # 哪一種玩具（貓咪怎麼玩用這個）

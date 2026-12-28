@@ -557,9 +557,9 @@ class CatWindow(QWidget):
                    "robot": ("robot", 1)}
 
     BELLY_CHANCE = 0.4               # 睡覺時仰躺著睡的機率（在哪裡睡都一樣）
-    SLEEP_COOLDOWN = 90.0           # 剛睡醒幾秒內完全不睏（自己打盹、在貓窩／毯子／陽光上睡著、一起睡都不會發生）
-    SLEEP_RAMP = 180.0               # 之後再過幾秒慢慢變到最睏
-    COSTUME_COOL = 180.0             # 用右鍵脫掉造型衣後，幾秒內不會自己再去穿（叫牠去穿還是可以）
+    SLEEP_COOLDOWN = 180.0           # 剛睡醒幾秒內完全不睏（自己打盹、在貓窩／毯子／陽光上睡著、一起睡都不會發生）
+    SLEEP_RAMP = 600.0               # 之後再過幾秒慢慢變到最睏
+    COSTUME_COOL = 300.0             # 用右鍵脫掉造型衣後，幾秒內不會自己再去穿（叫牠去穿還是可以）
     AIR_STATES = ("drag", "bite", "fall", "jump", "flip", "flip_prep", "climb", "climb_down", "shot", "edge_down")
 
     def drowsy(self):
@@ -1666,6 +1666,8 @@ class CatWindow(QWidget):
             return False
         if self.state in ("drag", "bite", "fall", "jump", "flip", "flip_prep", "climb", "climb_down", "shot", "edge_down"):
             return False
+        if act == "line":                                             # 大砲排隊（跳下平台後接著去排）
+            return self.go_line(toy)
         sp = toy.sp
         if not act and not toy.is_food and not sp.get("acts"):        # 氣球：不能玩，只能用大砲撞破
             if manual:
@@ -2793,6 +2795,85 @@ class CatWindow(QWidget):
             self._body_cy = build_rig(self.look, "standup", 0.0).torsos[0][2]
         return self._body_cy
 
+    # ---------------------------------------------------------------- 大砲排隊發射
+    LINE_BUSY = ("drag", "bite", "shot", "edge_down")
+
+    def join_line(self, toy):
+        """排隊發射：停下正在做的事，走到大砲後面排隊（在平台、視窗上的先跳下來）"""
+        if self.state in self.LINE_BUSY or self.in_cannon:
+            return False
+        self.plush_sleep = None
+        self.after_walk = None
+        self.hop_route = []
+        if self.surface:
+            self.set_state("sit", 0.5)
+            self.hop_off(toward=toy.center_x())
+            self.pending_toy = (toy, "line")
+            return True
+        return self.go_line(toy)
+
+    def go_line(self, toy):
+        if self not in getattr(toy, "line", []) or not self.app.has_item(toy):
+            return False
+        self.surface = None
+        self.start_toy_act(toy, "line", 900)
+        self.toy_act.update(moving=True, fast=True)
+        self.say(random.choice(["排隊排隊～", "我也要飛！", "等我～", "輪到我了嗎？"]), 1.4)
+        return True
+
+    def in_line(self, toy):
+        """還在 toy 的隊伍裡嗎（正在排、正要跳進砲口、或正從平台跳下來要去排）"""
+        if self not in self.app.cats:
+            return False
+        a = self.toy_act
+        if a and a["toy"] is toy and a["act"] in ("line", "cannon"):
+            return True
+        return bool(self.pending_toy and self.pending_toy[0] is toy and self.pending_toy[1] == "line"
+                    and self.state in ("sit", "jump", "fall", "walk", "run"))
+
+    def line_slot(self, toy, idx):
+        """隊伍第 idx 個（0＝最前面，在砲尾）站的位置（身體中心的 x）"""
+        x = self.toy_spot(toy, "cannon")
+        back = 1 if toy.flip else -1
+        line = toy.line
+        for i in range(1, idx + 1):
+            x += back * 72 * (line[i - 1].s + line[i].s) / 2
+        lo, hi = self.x_bounds()
+        m = MIRROR_X * self.s
+        return max(lo + m, min(hi + m, x))
+
+    def line_tick(self, now, dt, a, toy):
+        toy.line = [c for c in toy.line if c.in_line(toy)]
+        if self not in toy.line:
+            self.end_toy()
+            return
+        idx = toy.line.index(self)
+        self.fy = self.floor_y()
+        tx = self.line_slot(toy, idx)
+        d = tx - self.center_x()
+        a["first"] = idx == 0
+        if abs(d) > 3 * self.s:
+            fast = abs(d) > 160 * self.s
+            v = (180 if fast else 55) * self.s
+            step = math.copysign(min(abs(d), v * dt), d)
+            self.fx += step
+            self.facing_right = d > 0
+            self.phase += v * dt / (self.s * (12 if fast else 9))
+            a.update(moving=True, fast=fast)
+            return
+        a.update(moving=False, fast=False)
+        self.facing_right = not toy.flip                      # 面向大砲
+        if idx != 0:
+            return
+        busy = any(c is not self and c.toy_act and c.toy_act["toy"] is toy and c.toy_act["act"] == "cannon"
+                   for c in self.app.cats)
+        last = toy.st.get("shot_t")
+        if busy or toy.st.get("lit") or (last is not None and now - toy.t0 - last < 1.0):
+            return
+        self.start_toy_act(toy, "cannon", 30)                 # 輪到我了：跳進砲口
+        self.toy_act.update(phase="ready", go=now + random.uniform(0.3, 0.6))
+        self.say(random.choice(["換我！", "發射準備！", "衝啊～"]), 1.2)
+
     def cannon_tick(self, now, dt, a, toy):
         from toy_fun import cannon_mouth, cannon_angle
         (mu, mv), _ = cannon_mouth(cannon_angle(toy.st))
@@ -3179,6 +3260,9 @@ class CatWindow(QWidget):
             return
         if a["act"] == "cannon":
             self.cannon_tick(now, dt, a, toy)
+            return
+        if a["act"] == "line":
+            self.line_tick(now, dt, a, toy)
             return
         if a["act"] == "plush":
             self.plush_tick(now, dt, a, toy)
@@ -3716,6 +3800,10 @@ class CatWindow(QWidget):
             ph = a.get("phase")
             eyes = "grumpy" if ph == "tug" and a.get("role") == "b" else ("wide" if ph in ("grab", "tug") else None)
             return pose, 1.0, None, forward, eyes
+        if act == "line":                                     # 大砲排隊：走過去／往前補位時走路，到了坐著等
+            if a.get("moving"):
+                return ("run" if a.get("fast") else "walk"), 1.0, None, forward, None
+            return "sit", 1.0, None, (0.9, -0.3), "wide" if a.get("first") else None
         if act == "cannon":
             if a.get("phase") == "hop":
                 return "leap", 1.0, None, (0.9, -0.5), "wide"
@@ -5666,6 +5754,29 @@ class DeskCatApp:
                 return t
         return None
 
+    def cannon_line(self, toy):
+        """排隊發射：同一個地方的貓咪全部停下來，到大砲後面排成一排，一隻一隻發射"""
+        if not self.has_item(toy):
+            return
+        cats = [c for c in self.cats if same_place(c, toy) and c.state not in CatWindow.LINE_BUSY and not c.in_cannon]
+        if not cats:
+            return
+        spot = toy.gx(0)
+        cats.sort(key=lambda c: abs(c.center_x() - spot))       # 離大砲近的排前面
+        toy.line = list(cats)
+        joined = [c for c in cats if c.join_line(toy)]
+        toy.line = joined
+        if joined:
+            joined[0].say("排隊發射囉！", 1.6)
+
+    def cannon_line_stop(self, toy):
+        line, toy.line = getattr(toy, "line", []), []
+        for c in line:
+            if c.toy_act and c.toy_act["toy"] is toy and c.toy_act["act"] == "line":
+                c.end_toy()
+            if c.pending_toy and c.pending_toy[0] is toy:
+                c.pending_toy = None
+
     def toy_free(self, toy, cat):
         """還有位子讓 cat 玩這個玩具嗎？"""
         users = [c for c in self.cats if c is not cat and c.toy_claim() is toy]
@@ -5805,6 +5916,11 @@ class DeskCatApp:
         elif toy.sp.get("acts"):
             m.addAction("📣 叫貓咪來玩", lambda: self.call_cat_to(toy))
         if toy.kind == "cannon":
+            if [c for c in getattr(toy, "line", []) if c.in_line(toy)]:
+                m.addAction("⏹ 停止排隊", lambda: self.cannon_line_stop(toy))
+            else:
+                a = m.addAction("🎆 全部排隊發射", lambda: self.cannon_line(toy))
+                a.setEnabled(any(same_place(c, toy) for c in self.cats))
             m.addAction(f"🎯 角度 {int(toy.st.get('ang', 45))}°・力度 {toy.st.get('power', 60)}%"
                         "（拖砲管調角度、滾滾輪調力度）").setEnabled(False)
         sz = m.addMenu("📏 大小")
