@@ -280,6 +280,9 @@ class CatSettingsDialog(QDialog):
             if sprite in ("ragdoll", "milkrag"):
                 self.main_label.setText("底色（身體）")
                 self.pat_label.setText("重點色（臉、耳朵、尾巴）")
+            elif sprite == "fox":
+                self.main_label.setText("毛色（橘毛）")
+                self.pat_label.setText("深色（毛的陰影）")
             else:
                 self.main_label.setText("毛色（底毛）")
                 self.pat_label.setText("條紋顏色")

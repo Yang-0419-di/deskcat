@@ -12,7 +12,7 @@ import sys
 import time
 
 from PySide6.QtCore import Qt, QTimer, QPointF, QRectF, QPoint, QRect
-from PySide6.QtGui import (QPainter, QColor, QFont, QCursor, QGuiApplication, QPixmap, QIcon,
+from PySide6.QtGui import (QPainter, QColor, QFont, QCursor, QGuiApplication, QPixmap, QIcon, QImage,
                            QPainterPath, QPen, QAction, QRegion, QTransform)
 from PySide6.QtWidgets import QApplication, QWidget, QMenu, QSystemTrayIcon, QMessageBox
 
@@ -2472,8 +2472,26 @@ class CatWindow(QWidget):
             return toy.center_x() + d * 8 * self.s
         key = self.look.breed
         if key not in CatWindow._SLEEP_HEAD:
-            CatWindow._SLEEP_HEAD[key] = build_rig(self.look, "sleep", 0.0).head[0] - MIRROR_X
+            CatWindow._SLEEP_HEAD[key] = self.sleep_head_dx()
         return toy.center_x() - d * (CatWindow._SLEEP_HEAD[key] - 4) * self.s     # 頭在娃娃的中間
+
+    def sleep_head_dx(self):
+        """睡覺時頭的中心在畫布上離中線多遠（畫布單位）。參考圖畫的品種：照真正畫出來的頭量（不是向量骨架的頭）"""
+        rig = build_rig(self.look, "sleep", 0.0)
+        if not self.look.b().get("sprite"):
+            return rig.head[0] - MIRROR_X
+        import breed_sprite as BS
+        img = QImage(4, 4, QImage.Format_ARGB32)
+        q = QPainter(img)
+        try:
+            BS.LAST_HEAD = None
+            BS.SLEEP_PART = "body"                     # 量抱娃娃睡時的頭（縮成一團睡整張圖的品種，抱娃娃時用零件睡法）
+            paint_cat(q, self.look, rig, 1.0, False)
+            head = BS.LAST_HEAD
+        finally:
+            BS.SLEEP_PART = None
+            q.end()
+        return (head[0].x() if head else rig.head[0]) - MIRROR_X
 
     def begin_plush_sleep(self, toy, mode, reason, right):
         if (not self.app.has_item(toy) or toy.st.get("mode") or toy.airborne or self.surface
@@ -2503,10 +2521,60 @@ class CatWindow(QWidget):
             toy.st.update(mode=None, holder=None)
             toy.update()
 
+    def paint_lean_sprite(self, p, rig, toy):
+        """參考圖畫的品種（布偶貓、緬因貓…）頭靠在娃娃中間睡：參考圖的頭不在向量骨架的頭那裡，
+        所以分兩次畫：頭以外 → 被壓扁的娃娃（凹陷對準真正的頭）→ 只畫頭，抬到娃娃背上"""
+        import toy_plush
+        import breed_sprite as BS
+        s = self.s
+        try:
+            BS.SLEEP_PART, BS.LAST_HEAD = "body", None
+            paint_cat(p, self.look, rig, s, not self.facing_right)
+            head = BS.LAST_HEAD
+            if head is None:                                  # 沒畫到參考圖的睡姿（不應該發生）：整隻照畫
+                BS.SLEEP_PART = None
+                paint_cat(p, self.look, rig, s, not self.facing_right)
+                return
+            dc, dr = head
+            inv, _ = p.transform().inverted()
+            lc = inv.map(dc)
+            lr = dr / max(1e-6, math.hypot(p.transform().m11(), p.transform().m12()))
+            dent_x = (self.cx0() + lc.x() - toy.x()) / toy.sc
+            img, SS = toy_plush.dented(toy.model, toy.color, toy.sc, toy.flip, dent_x)
+            p.save()
+            p.translate(toy.x() - self.cx0(), toy.y() - self.cy0())
+            p.scale(1 / SS, 1 / SS)
+            p.drawImage(0, 0, img)
+            p.restore()
+            top = toy.y() + (toy_plush.PY + toy.sp["grips"]["back"] + toy_plush.DENT_DEPTH) * toy.sc
+            chin = BS.LAST_CHIN
+            if chin is not None:                              # 下巴靠在娃娃背上（凹陷的底），每個品種的頭身比例不同也一樣
+                lchin = inv.map(chin)
+                dy = (top + 1.5 * toy.sc) - (self.cy0() + lchin.y())
+            else:
+                dy = (top - lr * 0.55) - (self.cy0() + lc.y())     # 頭的下半部靠在娃娃背上
+            p.save()
+            p.translate(0, dy)
+            BS.SLEEP_PART = "head"
+            paint_cat(p, self.look, rig, s, not self.facing_right)
+            p.restore()
+            if chin is not None:                              # 下巴以下（喉嚨、胸毛）不要露出來：娃娃凹陷底以下再蓋一次娃娃
+                p.save()
+                p.setClipRect(QRectF(-10, top - self.cy0() + 1.5 * toy.sc, self.width() + 20, self.height() + 20))
+                p.translate(toy.x() - self.cx0(), toy.y() - self.cy0())
+                p.scale(1 / SS, 1 / SS)
+                p.drawImage(0, 0, img)
+                p.restore()
+        finally:
+            BS.SLEEP_PART = None
+
     def paint_lean(self, p, rig, toy):
         """頭靠在娃娃中間睡：身體 → 被壓扁的娃娃 → 抬到娃娃背上的頭"""
         from PySide6.QtGui import QPolygonF
         import toy_plush
+        if self.look.b().get("sprite"):
+            self.paint_lean_sprite(p, rig, toy)
+            return
         s = self.s
         flip = not self.facing_right and not rig.no_flip
         X = (lambda x: 2 * MIRROR_X - x) if flip else (lambda x: x)
@@ -4329,6 +4397,8 @@ class CatWindow(QWidget):
                 eyes = eyes2
         if st == "sleep" and self.plush_sleep:                  # 抱著娃娃睡
             pose = "belly_up" if self.plush_sleep[1] == "hug" else "sleep"
+            if pose == "belly_up":                               # 抱著娃娃仰躺：參考圖品種用向量身體（手才抱得到娃娃）
+                extra = dict(extra or {}, hug=True)
         elif st == "sleep" and self.sleep_belly:                # 摸完肚子：仰躺著繼續睡
             pose = "belly_up"
         elif st == "sleep" and self.is_rp() and self.surface:     # 小貓熊在高處：整隻趴平納涼（貓窩、吊床裡還是縮成一團）

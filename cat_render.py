@@ -43,6 +43,11 @@ BREEDS = {
                       ear="point", leg_len=14.5, leg_w=10.5, tail_w=16, fluffy=True, fluff=2, rag=True, sprite="ragdoll",
                       preset=dict(pattern="point", main_color="#f9f4ea", pattern_color="#8e7f74",
                                   eye_color="#4aa6ec")),
+    # 狐狸：照使用者的參考圖（橘毛、白胸口、深咖啡色的襪子、尾巴尖白色）。新物種，作息跟貓咪一樣
+    "fox":       dict(name="狐狸", body_rx=30, body_ry=16, head_r=16.5, ear="point", leg_len=17, leg_w=8,
+                      tail_w=15, fluffy=False, sprite="fox", vector_as="shorthair",
+                      preset=dict(pattern="solid", main_color="#e8984d", pattern_color="#c8723f",
+                                  eye_color="#b5782e")),
     # 奶茶布偶貓：照使用者的參考圖（奶油色長毛、奶茶色的臉罩和背、奶茶色蓬蓬尾巴、藍眼睛）。腳跟布偶貓一樣是長腿
     "milkrag":   dict(name="奶茶布偶貓", body_rx=30, body_ry=18, head_r=18.5,
                       ear="point", leg_len=14.5, leg_w=10.5, tail_w=16, fluffy=True, fluff=2, rag=True, sprite="milkrag",
@@ -75,7 +80,7 @@ BREEDS = {
 }
 
 # 照參考圖畫的品種：花紋固定（布偶貓重點色、緬因貓虎斑），毛色、花紋色、眼睛顏色可以換（sprite_color.py）
-FIXED_LOOK = {"ragdoll": dict(pattern="point"), "milkrag": dict(pattern="point"),
+FIXED_LOOK = {"ragdoll": dict(pattern="point"), "milkrag": dict(pattern="point"), "fox": dict(pattern="solid"),
               "mainecoon": dict(pattern="tabby", mane_color="", accent_color=""),
               "exotic": dict(pattern="tabby", mane_color="", accent_color="")}
 
@@ -1536,7 +1541,7 @@ def build_rig(look, pose, t, phase=0.0, look_vec=(0.0, 0.0), eyes=None, mouth="n
             rig.rag = dict(breed=sb, pose="type", t=t)
         elif pose in ("standup", "belly_up"):
             if pose == "belly_up":             # 仰躺：跟站起來一樣，向量的身體四肢＋參考圖的頭（轉 90 度躺著）
-                rig.rag = dict(breed=sb, pose="belly_side", t=t)
+                rig.rag = dict(breed=sb, pose="belly_side", t=t, hug=bool(ex.get("hug")))
             else:
                 rig.rag = dict(breed=sb, pose="standup_side" if ex.get("side") else "standup", t=t, amount=amount,
                                face_up=ex.get("face_up", 0.0))
@@ -3557,14 +3562,29 @@ def paint_cat(p: QPainter, look: CatLook, rig: Rig, scale: float, flip: bool):
             vs = look.b().get("vector_as")  # 向量身體用比較簡單的畫法（緬因貓的向量畫法跟參考圖差太多）
             if getattr(rig, "cs_face", False):   # 穿造型衣：身體被衣服蓋住，用短毛（長毛的胸毛會從衣服下面跑出來）
                 vs = "shorthair"
-            if vs:
-                look = CatLook(name=look.name, breed=vs, pattern="tabby", main_color=look.main_color,
+            if vs:                           # 向量身體畫成虎斑；固定純色的品種（狐狸）畫純色，不然尾巴、身體會有條紋
+                solid = FIXED_LOOK.get(look.breed, {}).get("pattern") == "solid" and not getattr(rig, "cs_face", False)
+                pat = "solid" if solid else "tabby"
+                look = CatLook(name=look.name, breed=vs, pattern=pat, main_color=look.main_color,
                                pattern_color=look.pattern_color, eye_color=look.eye_color, seed=look.seed)
         if done is True:
             if rig.head_clip is not None:
                 p.restore()
             p.restore()
             return
+    sprite_tail = None                          # 參考圖品種（狐狸）：站起來、仰躺也用參考圖的尾巴
+    if getattr(rig, "rag_overlay", False) and rig.tail and not getattr(rig, "cs_face", False):
+        import breed_sprite
+        if breed_sprite.BREED_CONFIG.get(rig.rag.get("breed"), {}).get("VEC_TAIL"):
+            c = rig.tail[0]
+            sprite_tail = (rig.rag.get("breed"), rig.rag_colors, c.pointAtPercent(0.0), c.pointAtPercent(1.0), rig.front_tail)
+            ts = tail_shape(BREEDS[rig.rag.get("breed")], *rig.tail)   # 向量尾巴的形狀從身體零件裡拿掉
+            for lst in (rig.far, rig.near, rig.front, rig.back_parts):
+                if lst:
+                    lst[:] = [s for s in lst if not (isinstance(s, QPainterPath) and s == ts)]
+            rig.tail = None
+            if not sprite_tail[4]:
+                breed_sprite.paint_vec_tail(p, *sprite_tail[:4])
     front_tail = rig.tail if rig.front_tail else None
     if front_tail:
         rig.tail = None
@@ -3612,6 +3632,9 @@ def paint_cat(p: QPainter, look: CatLook, rig: Rig, scale: float, flip: bool):
         breed_sprite.paint_overlay(p, rig, getattr(rig, "rag_colors", None))
     else:
         _paint_face(p, look, rig)
+    if sprite_tail and sprite_tail[4]:          # 參考圖的尾巴蓋在前面
+        import breed_sprite
+        breed_sprite.paint_vec_tail(p, *sprite_tail[:4])
     if front_tail:                              # 尾巴蓋在臉前面
         rig.tail = front_tail
         tr = Rig()
@@ -3701,7 +3724,7 @@ def random_look():
     if breed == "siamese":
         look.pattern, look.main_color, look.pattern_color, look.eye_color = "point", "#f3e3c8", "#4a3428", "#6fb3e8"
     preset = BREEDS[breed].get("preset")
-    if preset and (breed in ("ragdoll", "milkrag", "leopardcat", "redpanda") or random.random() < 0.6):
+    if preset and (breed in ("ragdoll", "milkrag", "fox", "leopardcat", "redpanda") or random.random() < 0.6):
         for k, v in preset.items():
             setattr(look, k, v)
     return look

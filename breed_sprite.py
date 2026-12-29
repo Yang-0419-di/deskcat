@@ -32,6 +32,7 @@ from PySide6.QtGui import QImage, QPainter, QColor, QPen, QPainterPath, QTransfo
 
 import rag_art
 import rag_art_front
+import rag_art_sleep
 
 S = 0.225                              # 參考圖 1 像素 = 畫布 0.225
 AX, AY = 290.0, 325.0                  # 參考圖的這一點（身體中間、腳底）對到畫布的 (CX, 地面)
@@ -58,7 +59,18 @@ POSE_DX = {}
 SIT_LEG_SKIP = 0.0
 SIT_FILL_ON_TOP = False
 LEG_EXT_FROM = 0.62                    # 腳的圖從髖往下多少比例以後才開始拉長（上面跟身體重疊，不拉）
+SLEEP_PART = None                      # 抱著娃娃睡（頭靠在娃娃上）：None＝整隻、"body"＝頭以外、"head"＝只畫頭
+LAST_CHIN = None                       # 同上：下巴最下面在哪裡（裝置座標）。抱娃娃睡時下巴靠在娃娃背上，下巴以下（喉嚨、胸毛＝脖子）藏到娃娃後面
+LAST_HEAD = None                       # 上一次畫睡覺時頭在哪裡：(畫筆裝置座標的中心點, 半徑)；main 的 paint_lean 用
 TAIL_BELOW = 9.0                       # 坐著、睡覺時尾巴最多可以垂到地面下面多少（畫布單位；一般的貓也會蓋過工具列、平台的邊）
+CS_EYE_MAX = 0.2                       # 穿造型衣：臉（正面眼睛低於頭中心、側面眼睛偏前）超過頭半徑的幾倍就把臉移回洞的中間（所有品種共用，不用每隻設定）
+CS_EYE_TARGET = 0.05
+CS_HEAD_W = 2.3                        # 穿造型衣：側面的頭寬不到頭半徑的幾倍就改用正面的臉（其他品種 2.5～2.8，狐狸 1.8）
+FAR_EXT = 0                            # 遠側前腳（近側前腳的複製）往上補長幾像素；0＝不補
+SLEEP_IMG = None                       # 縮成一團睡覺用整張參考圖：dict(key=零件名, foot=(圖裡底部中間 x, y), k=縮放（側面參考圖像素的幾倍）, dx=往前移)；None＝用零件趴低的睡法
+ART_SLEEP = None                       # 放 SLEEP_IMG、BELLY_IMG 那幾張圖的模組（*_art_sleep.py）
+BELLY_IMG = None                       # 仰躺用整張參考圖：格式跟 SLEEP_IMG 一樣（foot＝背貼地的最低點）；None＝向量身體＋參考圖的頭
+VEC_TAIL = None                        # 向量身體的姿勢（站起來、仰躺）改用參考圖的尾巴：尾巴尖在參考圖的哪裡 (x, y)；None＝用向量尾巴
 BFAR_FROM_BACK = None                  # 遠側後腳改用近側後腳（往前移, 腳掌高）；None＝用參考圖的遠側後腳
 LEG_EXT = 0.0                          # 長腿品種：站／走／跑…時腳拉長多少（參考圖像素）
 F_EYES = ()
@@ -133,10 +145,31 @@ def _img(key):
             q.end()
             _imgs[k] = (x, y, img)
         return _imgs[k]
+    if "@ext" in key:                              # 腳往上補長 N 像素（每一欄照最上面那一格的顏色往上延伸）：遠側前腳錯開之後跟身體中間的缺口補滿
+        base, n = key.split("@ext")
+        n = int(float(n))
+        k = (_cur, key, _eff_colors())
+        if k not in _imgs:
+            x, y, src = _img(base)
+            src = src.convertToFormat(QImage.Format_ARGB32)
+            img = QImage(src.width(), src.height() + n, QImage.Format_ARGB32)
+            img.fill(0)
+            q = QPainter(img)
+            q.drawImage(0, n, src)
+            q.end()
+            for cx in range(src.width()):
+                top = next((r for r in range(min(6, src.height())) if src.pixelColor(cx, r).alpha() > 200), None)
+                if top is None:
+                    continue
+                c = src.pixelColor(cx, top)
+                for r in range(n + top):
+                    img.setPixelColor(cx, r, c)
+            _imgs[k] = (x, y - n, img)
+        return _imgs[k]
     cols = _eff_colors()
     k = (_cur, key, cols)
     if k not in _imgs:
-        (x, y), data = (ART.IMG.get(key) or ART_FRONT.IMG[key])
+        (x, y), data = (ART.IMG.get(key) or (ART_SLEEP.IMG.get(key) if ART_SLEEP else None) or ART_FRONT.IMG[key])
         img = QImage.fromData(base64.b64decode(data), "PNG")
         if not img.isNull() and cols:
             try:
@@ -428,7 +461,8 @@ def _far_front(p, k, body, ext):
     FFAR_FROM_FRONT = (往前移多少, 腳掌高多少)：改用近側前腳（直的）暗一點、往前移一點、腳掌高一點，畫在身體後面"""
     if FFAR_FROM_FRONT:
         dx, up = FFAR_FROM_FRONT
-        _bend(p, "leg_front", k, HIP_Y, QTransform.fromTranslate(dx, -up) * body, ext=ext, dark=True)
+        key = "leg_front@ext%d" % FAR_EXT if FAR_EXT else "leg_front"   # FAR_EXT：錯開的遠側前腳往上補長，跟身體中間不會有缺口
+        _bend(p, key, k, HIP_Y, QTransform.fromTranslate(dx, -up) * body, ext=ext, dark=True)
     else:
         _bend(p, "leg_ffar", k, HIP_FAR_Y, body, ext=ext)
 
@@ -755,8 +789,26 @@ def _sit_head(info, pose, rig):
     return tr
 
 
+def _sleep_curl(p, rig, info, spec=None):
+    """睡覺（SLEEP_IMG）／仰躺（BELLY_IMG）有設定的品種：直接用使用者給的參考圖整張畫，
+    底部貼地、置中在身體下面，呼吸時整隻一起一伏（以地面為準往上稍微脹一點）"""
+    spec = spec or SLEEP_IMG
+    key, (fx, fy), k, dx = spec["key"], spec["foot"], spec["k"], spec.get("dx", 0.0)
+    t = info.get("t", 0.0)
+    breath = 1.0 + 0.022 * math.sin(t * 2.0)
+    tr = QTransform()
+    tr.translate(AX + dx, AY)
+    tr.scale(k, k * breath)
+    tr.translate(-fx, -fy)
+    _draw(p, key, tr)
+
+
 def _sleep(p, rig, info):
     """睡覺：整隻趴低，腳藏到身體下面，尾巴放下來繞在身體旁邊，頭低一點、閉眼，呼吸時身體一起一伏"""
+    if SLEEP_IMG and SLEEP_PART is None and not info.get("nest") and getattr(rig, "eyes", "closed") == "closed":
+        # 睡覺用整張參考圖；抱娃娃、在貓窩、餓到趴著（眼睛半開）照舊用零件
+        _sleep_curl(p, rig, info)
+        return
     t = info.get("t", 0.0)
     breath = 1.0 + 0.025 * math.sin(t * 2.0)
     drop = SLEEP_DROP
@@ -770,10 +822,15 @@ def _sleep(p, rig, info):
     if low_mode and SLEEP_LOW[0]:                 # 不在貓窩裡：整隻繞屁股往前趴低一點（胸口、頭跟著低下來，身體跟頭還是接在一起）
         rp = body.map(QPointF(TAIL_PIVOT[0], AY - drop))
         body = body * QTransform.fromTranslate(-rp.x(), -rp.y()) * QTransform().rotate(SLEEP_LOW[0]) * QTransform.fromTranslate(rp.x(), rp.y())
+    global LAST_HEAD, LAST_CHIN
+    draw_body = SLEEP_PART != "head"              # 抱著娃娃睡：身體、頭分兩次畫（中間畫被壓扁的娃娃）
+    draw_head = SLEEP_PART != "body"
     p.save()
     p.setClipRect(QRectF(-2000, -2000, 5000, ground + 2000 + TAIL_BELOW / S))   # 尾巴可以蓋過地面一點（跟坐著一樣）
     tail_tr = _rot(*TAIL_PIVOT, SLEEP_TAIL_ANG) * body
-    if low_mode and SLEEP_LOW_TAIL:               # 不在貓窩：尾巴繞尾巴根的上緣再往下轉，貼到地上（根部上緣不動，才不會從背上翹出一角）
+    if not draw_body:
+        pass
+    elif low_mode and SLEEP_LOW_TAIL:               # 不在貓窩：尾巴繞尾巴根的上緣再往下轉，貼到地上（根部上緣不動，才不會從背上翹出一角）
         a, px, py = SLEEP_LOW_TAIL
         tail_tr = _rot(px, py, a) * tail_tr
         keep = QPainterPath()                     # 尾巴根上緣轉了之後會從背上凸出一個尖角：根部上面那一小塊不畫
@@ -806,19 +863,30 @@ def _sleep(p, rig, info):
         while ang < SLEEP_LOW[1] and max(turned(ang).map(QPointF(x, y)).y() for x, y in prof) < goal:
             ang += 1.0
         head = turned(ang)
-    _neck(p, head, body)
-    _draw(p, "body", body)
-    _draw(p, "fill_back", body)
-    _draw(p, "fill_front", body)
-    _draw(p, "leg_back", body)
-    _draw(p, "leg_front", body)
-    if low_mode and SLEEP_LOW_TAIL and SLEEP_RUMP:  # 尾巴根跟背交會的尖角修成圓弧
-        _rump_round(p, body, tail_tr)
+    hx0, hy0, himg = _img("head")                 # 記下頭在哪裡（裝置座標）：抱著娃娃睡時，娃娃的凹陷、頭抬高多少照這個算
+    hc = p.transform().map(head.map(QPointF(hx0 + himg.width() / 2, hy0 + himg.height() / 2)))
+    ksc = math.hypot(p.transform().m11(), p.transform().m12())
+    LAST_HEAD = (hc, 0.5 * min(himg.width(), himg.height()) * ksc)
+    ey = sum(e[1] for e in EYES) / 2                # 下巴：嘴巴再往下（眼睛到嘴巴距離的一半）；每個品種照自己的眼睛、嘴巴位置自動算
+    LAST_CHIN = p.transform().map(head.map(QPointF(MOUTH[0], MOUTH[1] + 0.5 * (MOUTH[1] - ey))))
+    if draw_body:
+        _neck(p, head, body)
+        _draw(p, "body", body)
+        _draw(p, "fill_back", body)
+        _draw(p, "fill_front", body)
+        _draw(p, "leg_back", body)
+        _draw(p, "leg_front", body)
+        if low_mode and SLEEP_LOW_TAIL and SLEEP_RUMP:  # 尾巴根跟背交會的尖角修成圓弧
+            _rump_round(p, body, tail_tr)
     p.restore()
-    if low_mode and SLEEP_LOW[0]:
+    if not draw_body:
+        pass
+    elif low_mode and SLEEP_LOW[0]:
         _ground_cut(p, ("body", "fill_back", "fill_front", "leg_back", "leg_front"), body, ground)
     else:
         _ground_line(p, "body", body, ground - drop, ground)
+    if not draw_head:
+        return
     if low_mode:  # 頭再往下（下巴的長毛埋到地面下）：頭也裁在地面，補地面描邊
         p.save()
         p.setClipRect(QRectF(-2000, -2000, 5000, ground + 2000))
@@ -906,6 +974,11 @@ def _side_head(p, rig, info):
     k = r / 18.5
     fu = info.get("face_up", 0.0)
     tr = QTransform()
+    if getattr(rig, "cs_face", False):          # 穿造型衣：側面的頭比其他品種小很多（狐狸是正側面、嘴巴長），從帽子洞裡只看得到一小塊側臉：
+        w = _img("head")[2].width() * S * SIDE_HEAD_K * k / r     # 改用正面的臉（跟其他品種在帽子洞裡的樣子一樣）
+        if w < CS_HEAD_W:
+            _front_head(p, rig, info)
+            return
     tr.translate(hx + r * 0.1, hy + r * 0.25)
     tr.rotate(-14 * fu)
     tr.scale(S * SIDE_HEAD_K * k, S * SIDE_HEAD_K * k)
@@ -922,6 +995,15 @@ def paint(p: QPainter, rig, ground_y, colors=None):
     if info.get("pose", "stand") not in POSES or not available():
         return False
     pose = info.get("pose", "stand")
+    if pose == "belly_side" and BELLY_IMG and not info.get("hug") and not getattr(rig, "cs_face", False):
+        # 仰躺用整張參考圖（抱娃娃仰躺照舊：娃娃要抱在手上；穿造型衣照舊：臉要放進帽子洞）
+        p.save()
+        p.setRenderHint(QPainter.SmoothPixmapTransform, True)
+        p.translate(CX - AX * S, ground_y - AY * S)
+        p.scale(S, S)
+        _sleep_curl(p, rig, info, BELLY_IMG)
+        p.restore()
+        return True
     if pose in ("standup_side", "standup", "belly_side"):
         return "overlay"                 # 先畫向量的身體，再呼叫 paint_overlay 蓋上頭
     if pose in FRONT or pose == "boxhead":
@@ -949,6 +1031,32 @@ def paint(p: QPainter, rig, ground_y, colors=None):
     return True
 
 
+def paint_vec_tail(p, breed, colors, root, tip):
+    """向量身體的姿勢（站起來、仰躺）：不畫向量尾巴，改畫參考圖的尾巴。
+    尾巴根（TAIL_PIVOT）放在向量尾巴根 root，尾巴尖的方向對準向量尾巴尖 tip（往右的話左右翻過來，尾巴上緣還是朝上）。
+    這個品種沒有設定 VEC_TAIL 就回傳 False（照舊畫向量尾巴）"""
+    if not _use(breed) or not VEC_TAIL or not available():
+        return False
+    set_colors(colors)
+    px, py = TAIL_PIVOT
+    rdx, rdy = VEC_TAIL[0] - px, VEC_TAIL[1] - py
+    vdx, vdy = tip.x() - root.x(), tip.y() - root.y()
+    mirror = vdx > 0
+    if mirror:
+        rdx = -rdx
+    ang = math.degrees(math.atan2(vdy, vdx) - math.atan2(rdy, rdx))
+    tr = QTransform()
+    tr.translate(root.x(), root.y())
+    tr.rotate(ang)
+    tr.scale(-S if mirror else S, S)
+    tr.translate(-px, -py)
+    p.save()
+    p.setRenderHint(QPainter.SmoothPixmapTransform, True)
+    _draw(p, "tail", tr)
+    p.restore()
+    return True
+
+
 def _front_head(p, rig, info):
     """正面站起來（舉手、咬滑鼠）：身體四肢用向量畫好了，這裡把正面坐姿那張的頭蓋上去"""
     hx, hy, r = rig.head
@@ -963,6 +1071,10 @@ def _front_head(p, rig, info):
         p.translate(-px, -py)
         fu = 0.0
     p.translate(hx, hy + r * 0.05)
+    if getattr(rig, "cs_face", False) or getattr(rig, "cs_head", None) is not None:   # 穿造型衣（站著也算）：眼睛太低的品種（狐狸：額頭、耳朵很大）整張臉往上移，
+        eye_dy = (sum(e[1] for e in F_EYES) / 2 - F_HEAD_C[1]) * k / r + 0.05   # 眼睛、嘴巴才會在帽子的洞裡
+        if eye_dy > CS_EYE_MAX:
+            p.translate(0, -(eye_dy - CS_EYE_TARGET) * r)
     p.scale(k, k * (1.0 - 0.12 * fu))           # 仰頭：臉稍微壓扁
     p.translate(-F_HEAD_C[0], -F_HEAD_C[1])
     _draw(p, "f_head")
@@ -1041,7 +1153,7 @@ BREED_CONFIG = {
                      eye_hue=(0.5, 0.66), sat_max=0.26, keep_light=None,
                      protect={"f_type": [(408, 498, 756, 600)]}),
         OUTLINE_W=0.8,                     # 站起來時向量身體的輪廓粗細（跟頭上的線一樣）
-        SIT_HEAD_PIV=(340.0, 200.0), SIT_TAIL_ANG=-62.0, SIT_DROP=0.0, SLEEP_HEAD=(-2.0, 8.0, 6.0), SLEEP_TAIL_ANG=-78.0, SLEEP_LOW_EXTRA=0.0, SLEEP_LOW=(9.0, 5.0), SLEEP_LOW_TAIL=None, SLEEP_RUMP=None, SIT_HIND_DX=100.0, SIT_GAP_FILL=None, SIT_HIND_UP=6.0, GROOM_SPLIT=0.5, GROOM_UPPER_ANG=35.0, GROOM_PAW=(14.0, 22.0), FFAR_FROM_FRONT=(32.0, 5.0), SIT_THIGH=None, BFAR_FROM_BACK=None,
+        SIT_HEAD_PIV=(340.0, 200.0), SIT_TAIL_ANG=-62.0, SIT_DROP=0.0, SLEEP_HEAD=(-2.0, 8.0, 6.0), SLEEP_TAIL_ANG=-78.0, SLEEP_LOW_EXTRA=0.0, SLEEP_LOW=(9.0, 5.0), SLEEP_LOW_TAIL=None, SLEEP_RUMP=None, SIT_HIND_DX=100.0, SIT_GAP_FILL=None, SIT_HIND_UP=6.0, GROOM_SPLIT=0.5, GROOM_UPPER_ANG=35.0, GROOM_PAW=(14.0, 22.0), FFAR_FROM_FRONT=(32.0, 5.0), SIT_THIGH=None, BFAR_FROM_BACK=None, VEC_TAIL=None, FAR_EXT=0, SLEEP_IMG=dict(key="sleep_curl", foot=(325.0, 243.0), k=0.765, dx=0.0), ART_SLEEP=rag_art_sleep, BELLY_IMG=dict(key="belly_img", foot=(535.0, 199.0), k=0.510, dx=0.0),
     ),
 }
 
@@ -1072,5 +1184,9 @@ except Exception:                      # noqa: BLE001
     pass
 try:
     import milkrag_sprite_cfg          # noqa: F401
+except Exception:                      # noqa: BLE001
+    pass
+try:
+    import fox_sprite_cfg              # noqa: F401
 except Exception:                      # noqa: BLE001
     pass
