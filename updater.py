@@ -13,6 +13,7 @@ updater.py — 線上更新（從 GitHub 的 Releases 抓新版）
 """
 import json
 import os
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -56,10 +57,94 @@ def newer(tag):
     return parse_ver(tag) > parse_ver(version.VERSION)
 
 
+def _is_cert_error(e):
+    """是不是 SSL 憑證驗證失敗（憑證過期、找不到信任的根憑證…）"""
+    r = getattr(e, "reason", e)
+    return isinstance(r, ssl.SSLCertVerificationError) or "CERTIFICATE_VERIFY_FAILED" in str(e)
+
+
+def _windows_store_context():
+    """只用 Windows 的憑證庫（跟用 python main.py 執行時一樣）。
+    exe 版裡 PyInstaller 會把打包時那份 certifi 憑證檔設成預設（SSL_CERT_FILE），那份如果很舊、還有過期的舊根憑證，
+    驗證就會變成 certificate has expired；這裡完全不讀那個檔案"""
+    if sys.platform != "win32" or not hasattr(ssl, "enum_certificates"):
+        return None
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)        # 會驗證憑證、檢查網址（跟預設一樣安全）
+    n = 0
+    for store in ("ROOT", "CA"):
+        try:
+            certs = ssl.enum_certificates(store)
+        except Exception:      # noqa: BLE001
+            continue
+        for cert, enc, trust in certs:
+            if enc != "x509_asn":
+                continue
+            if trust is not True and "1.3.6.1.5.5.7.3.1" not in trust:    # 只要能用來驗證網站的
+                continue
+            try:
+                ctx.load_verify_locations(cadata=cert)
+                n += 1
+            except ssl.SSLError:
+                pass
+    return ctx if n else None
+
+
+def _contexts():
+    """依序試的 SSL 設定（都會驗證憑證，不會關掉驗證）：
+    1. 預設  2. 只用 Windows 的憑證庫（不讀 exe 裡那份可能很舊的 certifi）  3. 程式自帶的 certifi"""
+    yield None
+    try:
+        ctx = _windows_store_context()
+        if ctx is not None:
+            yield ctx
+    except Exception:          # noqa: BLE001
+        pass
+    try:
+        import certifi
+        yield ssl.create_default_context(cafile=certifi.where())
+    except Exception:          # noqa: BLE001  沒有 certifi：只能用系統的
+        pass
+
+
+def urlopen(req, timeout):
+    """跟 urllib.request.urlopen 一樣，但憑證驗證失敗時換另一個憑證庫再試一次（不會關掉驗證）"""
+    last = None
+    for ctx in _contexts():
+        try:
+            return urllib.request.urlopen(req, timeout=timeout, context=ctx)
+        except Exception as e:  # noqa: BLE001
+            if not _is_cert_error(e):
+                raise
+            last = e
+    raise last
+
+
+def _ssl_info():
+    """回報問題時用：現在用的是哪個憑證檔、OpenSSL 版本"""
+    try:
+        cert = os.environ.get("SSL_CERT_FILE") or ssl.get_default_verify_paths().cafile or "（Windows 憑證庫）"
+        return "（%s、%s、憑證檔：%s）" % ("exe 版" if frozen() else "Python 版", ssl.OPENSSL_VERSION, cert)
+    except Exception:          # noqa: BLE001
+        return ""
+
+
+def friendly_error(err):
+    """連不上 GitHub 時給使用者看的說明"""
+    if err is not None and _is_cert_error(err):
+        return ("電腦說 GitHub 的網站憑證有問題（" + str(err) + "）。\n\n"
+                "通常是這幾個原因：\n"
+                "1. 電腦的日期、時間不對（右下角時鐘 → 調整日期和時間 → 開啟「自動設定時間」，再按「立即同步」）\n"
+                "2. 防毒軟體的「HTTPS 掃描／網頁防護」攔截了連線（先暫時關掉試試，或把 DeskCat.exe 加入例外）\n"
+                "3. Windows 很久沒更新（執行 Windows Update）\n"
+                "也可以直接到 GitHub 的 Releases 頁面手動下載 DeskCat.exe。\n\n"
+                + _ssl_info())
+    return str(err) if err else "找不到任何版本"
+
+
 def fetch_latest(timeout=10):
     """回傳 dict(tag, notes, exe_url, exe_size, zip_url, page)；失敗丟例外"""
     req = urllib.request.Request(API % version.REPO, headers=UA)
-    with urllib.request.urlopen(req, timeout=timeout) as r:
+    with urlopen(req, timeout) as r:
         data = json.loads(r.read().decode("utf-8"))
     exe = next((a for a in data.get("assets", []) if a.get("name", "").lower() == version.EXE_ASSET.lower()), None)
     return dict(tag=data.get("tag_name", ""), notes=(data.get("body") or "").strip(),
@@ -70,7 +155,7 @@ def fetch_latest(timeout=10):
 def download(url, dest, progress, size_hint=None):
     """下載到 dest；progress(已下載, 總共) 會在背景執行緒被呼叫"""
     req = urllib.request.Request(url, headers={"User-Agent": UA["User-Agent"]})
-    with urllib.request.urlopen(req, timeout=30) as r, open(dest, "wb") as f:
+    with urlopen(req, 30) as r, open(dest, "wb") as f:
         total = int(r.headers.get("Content-Length") or size_hint or 0)
         got = 0
         while True:
@@ -171,7 +256,7 @@ class Updater:
         def work(job):                               # 跳過好幾版：去 GitHub 拿中間那幾版的內容
             req = urllib.request.Request(("https://api.github.com/repos/%s/releases?per_page=30") % version.REPO,
                                          headers=UA)
-            with urllib.request.urlopen(req, timeout=6) as r:
+            with urlopen(req, 6) as r:
                 return json.loads(r.read().decode("utf-8"))
 
         def done(rels, err):
@@ -240,7 +325,7 @@ class Updater:
             if err or not info or not info.get("tag"):
                 if manual:
                     QMessageBox.information(None, "桌面貓咪", "沒辦法連到 GitHub 檢查更新，等一下再試試看。\n\n"
-                                            + (str(err) if err else "找不到任何版本"))
+                                            + friendly_error(err))
                 return
             if not newer(info["tag"]):
                 self.latest = None

@@ -193,6 +193,7 @@ def build_exe():
     say("打包 " + TAG + " 的 DeskCat.exe（大約 1～3 分鐘）…")
     py = sys.executable
     run([py, "-m", "pip", "install", "-q", "-r", "requirements.txt", "pyinstaller"], check=False)
+    run([py, "-m", "pip", "install", "-q", "--upgrade", "certifi"], check=False)   # exe 裡包的憑證檔一定要是最新的（舊的有過期的根憑證，會連不上 GitHub）
     subprocess.run(["taskkill", "/f", "/im", version.EXE_ASSET], capture_output=True)    # dist 裡的貓咪在跑會鎖住檔案
     if os.path.exists(EXE):
         try:
@@ -200,7 +201,7 @@ def build_exe():
         except OSError:
             fail("dist\\DeskCat.exe 被鎖住，沒辦法重新打包。\n請把桌面上的貓咪關掉（右下角圖示 → 結束），"
                  "確認沒有用檔案總管開著它，再執行一次 publish.bat")
-    r = run([py, "-m", "PyInstaller", "--noconfirm", "--noconsole", "--onefile", "--name", "DeskCat", "main.py"],
+    r = run([py, "-m", "PyInstaller", "--noconfirm", "--noconsole", "--onefile", "--hidden-import", "certifi", "--name", "DeskCat", "main.py"],
             check=False)
     if r.returncode != 0 or not os.path.exists(EXE):
         fail("打包失敗，請看上面的訊息（或先執行 build_exe.bat 看看）")

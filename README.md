@@ -35,6 +35,7 @@
 - 選單裡、系統匣圖示的提示文字都看得到目前的版本號。
 - 用 `run_cat.bat`（Python）執行的電腦也能更新：會下載新版的程式碼覆蓋，再重新開啟。
 - 沒有網路或連不到 GitHub 時，自動檢查會安靜略過。
+- 出現「certificate has expired」「CERTIFICATE_VERIFY_FAILED」（憑證過期）：跟 GitHub 帳號的兩步驟驗證無關（檢查更新不用登入）。常見於 exe 版：打包時一起包進 exe 的 certifi 憑證檔太舊（裡面有已經過期的根憑證），用 `python main.py` 執行時用的是 Windows 的憑證庫，所以不會有問題。現在程式會先用預設的設定，不行就只用 Windows 的憑證庫，再不行用自帶的 certifi（都會驗證憑證）；`build_exe.bat`、`publish.bat` 打包前也會自動把 certifi 更新到最新。還是連不上的話，多半是電腦的日期時間不對、防毒軟體的 HTTPS 掃描攔截了連線，或 Windows 很久沒更新。舊的 exe 沒有這個修正，要先手動到 Releases 下載一次新的 DeskCat.exe 覆蓋。
 - 第一次：還沒有這個功能的舊版電腦，要手動裝一次新版（到 GitHub 倉庫右邊的「Releases」下載 DeskCat.exe，放到原本 exe 的位置覆蓋），之後就能按按鈕更新了。
 
 **發佈新版（你的電腦）：**

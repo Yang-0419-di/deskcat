@@ -9,6 +9,7 @@ call :ensure_pip
 if errorlevel 1 goto fail
 echo Installing build tools...
 %PY% -m pip install -r requirements.txt pyinstaller
+%PY% -m pip install --upgrade certifi
 if errorlevel 1 goto fail
 
 echo Closing DeskCat.exe if it is running...
@@ -18,7 +19,7 @@ if exist "dist\DeskCat.exe" del /f /q "dist\DeskCat.exe" >nul 2>nul
 if exist "dist\DeskCat.exe" goto locked
 
 echo Building DeskCat.exe ...
-%PY% -m PyInstaller --noconfirm --noconsole --onefile --name DeskCat main.py
+%PY% -m PyInstaller --noconfirm --noconsole --onefile --hidden-import certifi --name DeskCat main.py
 if errorlevel 1 goto fail
 
 echo.
