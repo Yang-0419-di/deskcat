@@ -29,5 +29,5 @@ breed_sprite.BREED_CONFIG["mainecoon"] = dict(
                  eye_hue=(0.06, 0.16), sat_max=0.2, keep_light=232,
                  protect={"f_type": [(615, 840, 1275, 1035)]}),
     OUTLINE_W=0.8,
-    SIT_HEAD_PIV=(340.0, 255.0), SIT_TAIL_ANG=-62.0, SIT_DROP=0.0, SLEEP_HEAD=(-2.0, 8.0, 6.0), SLEEP_TAIL_ANG=-78.0, SLEEP_LOW_EXTRA=0.0, SLEEP_LOW=(8.0, 5.0), SLEEP_LOW_TAIL=None, SLEEP_RUMP=None, SIT_HIND_DX=80.0, SIT_GAP_FILL=None, SIT_HIND_UP=6.0, GROOM_SPLIT=0.5, GROOM_UPPER_ANG=35.0, GROOM_PAW=(14.0, 22.0), FFAR_FROM_FRONT=(36.0, 5.0), SIT_THIGH=None, BFAR_FROM_BACK=None, VEC_TAIL=None, FAR_EXT=0, SLEEP_IMG=dict(key="sleep_curl", foot=(338.0, 308.0), k=0.73, dx=0.0), ART_SLEEP=coon_art_sleep, BELLY_IMG=dict(key="belly_img", foot=(582.0, 211.0), k=0.479, dx=0.0),
+    SIT_HEAD_PIV=(340.0, 255.0), SIT_TAIL_ANG=-62.0, SIT_DROP=0.0, SLEEP_HEAD=(-2.0, 8.0, 6.0), SLEEP_TAIL_ANG=-78.0, SLEEP_LOW_EXTRA=0.0, SLEEP_LOW=(8.0, 5.0), SLEEP_LOW_TAIL=None, SLEEP_RUMP=None, SIT_HIND_DX=80.0, SIT_GAP_FILL=None, SIT_HIND_UP=6.0, GROOM_SPLIT=0.5, GROOM_UPPER_ANG=35.0, GROOM_PAW=(14.0, 22.0), FFAR_FROM_FRONT=(36.0, 5.0), SIT_THIGH=None, BFAR_FROM_BACK=None, VEC_TAIL=None, FAR_EXT=0, SLEEP_IMG=dict(key="sleep_curl", foot=(338.0, 308.0), k=0.73, dx=0.0), ART_SLEEP=coon_art_sleep, BELLY_IMG=dict(key="belly_img", foot=(582.0, 211.0), k=0.479, dx=0.0), STANDUP_IMG=None,
 )

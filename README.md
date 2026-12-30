@@ -349,7 +349,7 @@ Windows 內建的錄影（Win+G 的 Xbox Game Bar）只錄「一般的應用程�
 | `milkrag_sprite_cfg.py` | 奶茶布偶貓的座標設定 |
 | `milkrag_art.py`、`milkrag_art_front.py` | 奶茶布偶貓參考圖切好的零件（自動產生，不要手動改） |
 | `fox_sprite_cfg.py` | 狐狸的座標設定 |
-| `fox_art.py`、`fox_art_front.py` | 狐狸參考圖切好的零件（自動產生，不要手動改） |
+| `fox_art.py`、`fox_art_front.py` | 狐狸參考圖切好的零件（含站起來舉手的整張圖；自動產生，不要手動改） |
 | `rag_art_sleep.py`、`milkrag_art_sleep.py`、`coon_art_sleep.py`、`exotic_art_sleep.py`、`fox_art_sleep.py` | 睡覺、仰躺的整張參考圖（去背後的圖，自動產生，不要手動改） |
 | `toy_wheel.py` | 貓跑步機：三款的畫法（輪框、跑道、有厚度的底座） |
 | `version.py` | 版本號、GitHub 倉庫名稱 |
@@ -384,7 +384,7 @@ Windows 內建的錄影（Win+G 的 Xbox Game Bar）只錄「一般的應用程�
 
 > 奶茶布偶貓：跟布偶貓一樣直接用參考圖（`milkrag_art.py`、`milkrag_art_front.py`，座標在 `milkrag_sprite_cfg.py`），原本的布偶貓不受影響。參考圖是短腿，但照布偶貓的設定做成長腿：站、走、跑、跳、伸懶腰時腳拉長，腳的線用向量畫（粗細不變）；參考圖的遠側後腳只露出一小截，所以遠側後腳改用近側後腳暗一點、往前移（`BFAR_FROM_BACK`）。超出頭輪廓的鬍鬚尖拿掉了（去背後會碎成點點）。換顏色時毛用色相找（奶油色的底毛幾乎沒有彩度），眼睛用位置找。
 
-> 狐狸：跟其他參考圖品種一樣用 `breed_sprite.py`（零件在 `fox_art.py`、`fox_art_front.py`，座標在 `fox_sprite_cfg.py`）。小腿是跟描邊一樣深的深棕色長襪，所以不另外畫腳的線；遠側前腳用近側前腳的複製錯開畫，往上補長（`FAR_EXT`）才不會跟胸口中間有缺口。站起來、仰躺這些用向量身體的動作，尾巴也換成參考圖的狐狸尾巴（`VEC_TAIL`）。
+> 狐狸：跟其他參考圖品種一樣用 `breed_sprite.py`（零件在 `fox_art.py`、`fox_art_front.py`，座標在 `fox_sprite_cfg.py`；第二版參考圖是大頭、正面臉，原圖面向左，拆零件前先左右翻）。坐著是整隻往下坐、屁股貼地；站起來把手舉高時直接用正面的整張參考圖（`STANDUP_IMG`，手放下、穿造型衣時還是向量身體＋參考圖的頭）。小腿是跟描邊一樣深的深棕色長襪，所以不另外畫腳的線；遠側前腳用近側前腳的複製錯開畫，往上補長（`FAR_EXT`）才不會跟胸口中間有缺口。站起來、仰躺這些用向量身體的動作，尾巴也換成參考圖的狐狸尾巴（`VEC_TAIL`）。
 
 > 睡覺、仰躺的整張圖：布偶貓、奶茶布偶貓、緬因貓、加菲貓、狐狸的「睡覺」和「被摸肚子仰躺」直接用使用者給的整張手繪圖（`*_art_sleep.py`，設定是 `SLEEP_IMG`、`BELLY_IMG`），底部貼地、照站姿比例縮放、呼吸時起伏，換毛色一樣會變。在貓窩裡睡、抱娃娃睡（頭靠在娃娃上或抱著仰躺）、餓到趴著、穿造型衣時還是用零件拼的畫法。
 

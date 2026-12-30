@@ -39,5 +39,5 @@ breed_sprite.BREED_CONFIG["milkrag"] = dict(
     SIT_HEAD_PIV=(402.0, 278.0), SIT_TAIL_ANG=-62.0, SIT_DROP=0.0, SLEEP_HEAD=(-2.0, 8.0, 6.0), SLEEP_TAIL_ANG=-78.0,
     SLEEP_LOW_EXTRA=0.0, SLEEP_LOW=(9.0, 5.0), SLEEP_LOW_TAIL=None, SLEEP_RUMP=None, SIT_HIND_DX=100.0,
     SIT_GAP_FILL=None, SIT_HIND_UP=6.0, GROOM_SPLIT=0.5, GROOM_UPPER_ANG=35.0, GROOM_PAW=(14.0, 22.0),
-    FFAR_FROM_FRONT=(40.0, 5.0), SIT_THIGH=None, BFAR_FROM_BACK=(45.0, 6.0), VEC_TAIL=None, FAR_EXT=0, SLEEP_IMG=dict(key="sleep_curl", foot=(323.0, 246.0), k=0.96, dx=0.0), ART_SLEEP=milkrag_art_sleep, BELLY_IMG=dict(key="belly_img", foot=(536.0, 197.0), k=0.666, dx=0.0),
+    FFAR_FROM_FRONT=(40.0, 5.0), SIT_THIGH=None, BFAR_FROM_BACK=(45.0, 6.0), VEC_TAIL=None, FAR_EXT=0, SLEEP_IMG=dict(key="sleep_curl", foot=(323.0, 246.0), k=0.96, dx=0.0), ART_SLEEP=milkrag_art_sleep, BELLY_IMG=dict(key="belly_img", foot=(536.0, 197.0), k=0.666, dx=0.0), STANDUP_IMG=None,
 )

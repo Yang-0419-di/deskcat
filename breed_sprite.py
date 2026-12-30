@@ -69,6 +69,7 @@ CS_HEAD_W = 2.3                        # 穿造型衣：側面的頭寬不到頭
 FAR_EXT = 0                            # 遠側前腳（近側前腳的複製）往上補長幾像素；0＝不補
 SLEEP_IMG = None                       # 縮成一團睡覺用整張參考圖：dict(key=零件名, foot=(圖裡底部中間 x, y), k=縮放（側面參考圖像素的幾倍）, dx=往前移)；None＝用零件趴低的睡法
 ART_SLEEP = None                       # 放 SLEEP_IMG、BELLY_IMG 那幾張圖的模組（*_art_sleep.py）
+STANDUP_IMG = None                     # 站起來舉手用整張正面參考圖：dict(key=正面零件名, foot=(腳底中間 x, y), k=縮放（SF 的幾倍）)；None＝向量身體＋參考圖的頭
 BELLY_IMG = None                       # 仰躺用整張參考圖：格式跟 SLEEP_IMG 一樣（foot＝背貼地的最低點）；None＝向量身體＋參考圖的頭
 VEC_TAIL = None                        # 向量身體的姿勢（站起來、仰躺）改用參考圖的尾巴：尾巴尖在參考圖的哪裡 (x, y)；None＝用向量尾巴
 BFAR_FROM_BACK = None                  # 遠側後腳改用近側後腳（往前移, 腳掌高）；None＝用參考圖的遠側後腳
@@ -1004,6 +1005,19 @@ def paint(p: QPainter, rig, ground_y, colors=None):
         _sleep_curl(p, rig, info, BELLY_IMG)
         p.restore()
         return True
+    if pose == "standup" and STANDUP_IMG and info.get("amount", 1.0) >= 0.5 and not getattr(rig, "cs_face", False):
+        # 站起來把手舉高：整張用正面參考圖（手放下的時候、穿造型衣照舊用向量身體）；身體輕輕左右晃
+        key, (fx, fy), k = STANDUP_IMG["key"], STANDUP_IMG["foot"], STANDUP_IMG["k"]
+        t = info.get("t", 0.0)
+        p.save()
+        p.setRenderHint(QPainter.SmoothPixmapTransform, True)
+        p.translate(MIRROR_X, ground_y)
+        p.rotate(2.0 * math.sin(t * 5.0))
+        p.scale(SF * k, SF * k * (1.0 + 0.012 * math.sin(t * 2.0)))
+        p.translate(-fx, -fy)
+        _draw(p, key)
+        p.restore()
+        return True
     if pose in ("standup_side", "standup", "belly_side"):
         return "overlay"                 # 先畫向量的身體，再呼叫 paint_overlay 蓋上頭
     if pose in FRONT or pose == "boxhead":
@@ -1153,7 +1167,7 @@ BREED_CONFIG = {
                      eye_hue=(0.5, 0.66), sat_max=0.26, keep_light=None,
                      protect={"f_type": [(408, 498, 756, 600)]}),
         OUTLINE_W=0.8,                     # 站起來時向量身體的輪廓粗細（跟頭上的線一樣）
-        SIT_HEAD_PIV=(340.0, 200.0), SIT_TAIL_ANG=-62.0, SIT_DROP=0.0, SLEEP_HEAD=(-2.0, 8.0, 6.0), SLEEP_TAIL_ANG=-78.0, SLEEP_LOW_EXTRA=0.0, SLEEP_LOW=(9.0, 5.0), SLEEP_LOW_TAIL=None, SLEEP_RUMP=None, SIT_HIND_DX=100.0, SIT_GAP_FILL=None, SIT_HIND_UP=6.0, GROOM_SPLIT=0.5, GROOM_UPPER_ANG=35.0, GROOM_PAW=(14.0, 22.0), FFAR_FROM_FRONT=(32.0, 5.0), SIT_THIGH=None, BFAR_FROM_BACK=None, VEC_TAIL=None, FAR_EXT=0, SLEEP_IMG=dict(key="sleep_curl", foot=(325.0, 243.0), k=0.765, dx=0.0), ART_SLEEP=rag_art_sleep, BELLY_IMG=dict(key="belly_img", foot=(535.0, 199.0), k=0.510, dx=0.0),
+        SIT_HEAD_PIV=(340.0, 200.0), SIT_TAIL_ANG=-62.0, SIT_DROP=0.0, SLEEP_HEAD=(-2.0, 8.0, 6.0), SLEEP_TAIL_ANG=-78.0, SLEEP_LOW_EXTRA=0.0, SLEEP_LOW=(9.0, 5.0), SLEEP_LOW_TAIL=None, SLEEP_RUMP=None, SIT_HIND_DX=100.0, SIT_GAP_FILL=None, SIT_HIND_UP=6.0, GROOM_SPLIT=0.5, GROOM_UPPER_ANG=35.0, GROOM_PAW=(14.0, 22.0), FFAR_FROM_FRONT=(32.0, 5.0), SIT_THIGH=None, BFAR_FROM_BACK=None, VEC_TAIL=None, FAR_EXT=0, SLEEP_IMG=dict(key="sleep_curl", foot=(325.0, 243.0), k=0.765, dx=0.0), ART_SLEEP=rag_art_sleep, BELLY_IMG=dict(key="belly_img", foot=(535.0, 199.0), k=0.510, dx=0.0), STANDUP_IMG=None,
     ),
 }
 
